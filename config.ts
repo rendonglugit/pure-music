@@ -7,7 +7,11 @@ import {
   setLevel,
   setTrackLevel,
   loud,
+  outputVolume,
+  setOutput,
+  gentleSwitch,
   clear,
+  list,
 } from "./player";
 import {
   themeId,
@@ -18,6 +22,7 @@ import {
   sourceType,
   pauseAll,
   forgetLocal,
+  parkLocal,
   resumePending,
   homeMessage,
 } from "./session";
@@ -26,7 +31,7 @@ import { themes, tracks } from "./collection";
 // This whitelist never sees a File, track metadata or a blob URL.
 export function settings() {
   return {
-    version: 1,
+    version: 2,
     theme: themeId.value,
     scene: prefs.scene,
     portrait: prefs.vertical,
@@ -40,6 +45,8 @@ export function settings() {
     volume: volume.value,
     ambient: level.value,
     mode: mode.value,
+    output: outputVolume.value,
+    gentle: gentleSwitch.value,
   };
 }
 const integer = (n: unknown, max: number, min = 0) =>
@@ -57,11 +64,14 @@ function keys(o: object, shape: object) {
 }
 export function parseConfig(text: string) {
   if (text.length > 8192) throw Error();
-  const s = JSON.parse(text) as ReturnType<typeof settings>;
+  const raw = JSON.parse(text);
+  const s = (
+    raw?.version === 1 ? { ...raw, version: 2, output: 1, gentle: true } : raw
+  ) as ReturnType<typeof settings>;
   const shape = settings();
   if (
     !keys(s, shape) ||
-    s.version !== 1 ||
+    s.version !== 2 ||
     !integer(s.theme, themes.length - 1) ||
     !integer(s.scene, 2) ||
     !bool(s.portrait) ||
@@ -87,15 +97,28 @@ export function parseConfig(text: string) {
     !bool(s.playMusic) ||
     !gain(s.volume) ||
     !gain(s.ambient) ||
-    !integer(s.mode, 3)
+    !integer(s.mode, 3) ||
+    !gain(s.output) ||
+    !bool(s.gentle)
   )
     throw Error();
   return s;
 }
-export function applyConfig(s: ReturnType<typeof settings>) {
+export function applyConfig(
+  s: ReturnType<typeof settings>,
+  preserveLocal = false,
+) {
+  const keepCurrent =
+    preserveLocal &&
+    s.music === null &&
+    sourceType.value === "local" &&
+    list.value.length > 0;
   pauseAll();
-  clear();
-  forgetLocal();
+  if (!keepCurrent) {
+    if (preserveLocal && sourceType.value === "local") parkLocal();
+    clear();
+  }
+  if (!preserveLocal) forgetLocal();
   wall();
   themeId.value = s.theme;
   prefs.scene = s.scene;
@@ -106,11 +129,13 @@ export function applyConfig(s: ReturnType<typeof settings>) {
   wanted.value = s.mix;
   s.levels.forEach((v, i) => setTrackLevel(i, v));
   chosen.value = s.music ?? themes[s.theme].track;
-  sourceType.value = "library";
+  sourceType.value = keepCurrent ? "local" : "library";
   musicWanted.value = s.music !== null && s.playMusic;
   loud(s.volume);
   setLevel(s.ambient);
   mode.value = s.mode;
+  setOutput(s.output);
+  gentleSwitch.value = s.gentle;
   resumePending.value = true;
   homeMessage.value = "已载入配置，点开始试听";
 }

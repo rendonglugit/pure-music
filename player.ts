@@ -1,7 +1,27 @@
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { tracks, artist } from "./collection";
 import { parseBlob } from "music-metadata";
 import { landscapeAudio, sounds } from "./nature";
+import { locked, recordMode } from "./studio";
+export const outputVolume = ref(1),
+  gentleSwitch = ref(true);
+try {
+  const s = JSON.parse(localStorage.getItem("pure.audio.2") || "null");
+  if (s && Number.isFinite(s.output) && s.output >= 0 && s.output <= 1)
+    outputVolume.value = s.output;
+  if (typeof s?.gentle === "boolean") gentleSwitch.value = s.gentle;
+} catch {}
+watch([outputVolume, gentleSwitch], () => {
+  try {
+    localStorage.setItem(
+      "pure.audio.2",
+      JSON.stringify({
+        output: outputVolume.value,
+        gentle: gentleSwitch.value,
+      }),
+    );
+  } catch {}
+});
 export const mode = ref(0),
   level = ref(0.42),
   levels = ref(sounds.map(() => 0.78)),
@@ -69,11 +89,35 @@ export const list = ref<Track[]>([]),
   duration = ref(0),
   volume = ref(0.75),
   error = ref("");
-let context: AudioContext, analyser: AnalyserNode, master: GainNode;
+let context: AudioContext,
+  analyser: AnalyserNode,
+  master: GainNode,
+  outputGain: GainNode;
 const decks = [new Audio(), new Audio()];
+const deckGains = new Map<HTMLAudioElement, GainNode>();
+const prepared = new Map<HTMLAudioElement, Track>();
+const fadeTimers = new Map<HTMLAudioElement, number>();
+const canFade = () => gentleSwitch.value && !locked.value && !recordMode.value;
+function cancelFade(a: HTMLAudioElement) {
+  window.clearTimeout(fadeTimers.get(a));
+  fadeTimers.delete(a);
+}
+function deckLevel(a: HTMLAudioElement, value: number, fade = 0) {
+  const g = deckGains.get(a)?.gain;
+  if (!g) return;
+  const time = context.currentTime;
+  g.cancelScheduledValues(time);
+  g.setValueAtTime(g.value, time);
+  if (fade) g.linearRampToValueAtTime(value, time + fade);
+  else g.setValueAtTime(value, time);
+}
 let active = 0,
   version = 0;
 function prepare(a: HTMLAudioElement, t?: Track) {
+  cancelFade(a);
+  a.pause();
+  if (t) prepared.set(a, t);
+  else prepared.delete(a);
   if (a.src.startsWith("blob:")) URL.revokeObjectURL(a.src);
   a.removeAttribute("src");
   if (t?.file) a.src = URL.createObjectURL(t.file);
@@ -93,6 +137,8 @@ function start() {
     master.gain.value = volume.value;
     ambient = context.createGain();
     ambient.gain.value = level.value;
+    outputGain = context.createGain();
+    outputGain.gain.value = outputVolume.value;
     const limiter = context.createDynamicsCompressor();
     limiter.threshold.value = -4;
     limiter.knee.value = 4;
@@ -100,20 +146,54 @@ function start() {
     limiter.attack.value = 0.002;
     limiter.release.value = 0.17;
     ambient.connect(limiter);
-    master.connect(limiter).connect(analyser).connect(context.destination);
-    decks.forEach((a) => context.createMediaElementSource(a).connect(master));
+    master
+      .connect(limiter)
+      .connect(outputGain)
+      .connect(analyser)
+      .connect(context.destination);
+    decks.forEach((a) => {
+      const g = context.createGain();
+      deckGains.set(a, g);
+      context.createMediaElementSource(a).connect(g).connect(master);
+    });
   }
   void context.resume();
 }
 export function loud(v: number) {
   volume.value = Math.max(0, Math.min(1, v));
-  if (master) master.gain.value = volume.value;
+  if (master)
+    master.gain.setTargetAtTime(volume.value, context.currentTime, 0.055);
+}
+export function setOutput(v: number) {
+  outputVolume.value = Math.min(1, Math.max(0, Number.isFinite(v) ? v : 0));
+  if (outputGain)
+    outputGain.gain.setTargetAtTime(
+      outputVolume.value,
+      context.currentTime,
+      0.055,
+    );
+}
+const meterBuffer = new Float32Array(4096);
+export function peakDb() {
+  if (!analyser || (!playing.value && !activeSounds.value.length))
+    return -Infinity;
+  analyser.getFloatTimeDomainData(meterBuffer);
+  let peak = 0;
+  for (const s of meterBuffer) peak = Math.max(peak, Math.abs(s));
+  return peak > 0 ? 20 * Math.log10(peak) : -Infinity;
 }
 export function seek(t: number) {
   if (duration.value)
     decks[active].currentTime = Math.max(0, Math.min(duration.value, t));
 }
 export function library(i: number) {
+  if (
+    list.value.length === tracks.length &&
+    list.value.every((t, j) => t.builtin === j)
+  ) {
+    if (index.value !== i || !playing.value) select(i);
+    return;
+  }
   clear();
   list.value = tracks.map((t, builtin) => ({
     title: t.title,
@@ -157,6 +237,8 @@ export function add(files: File[]) {
 async function play() {
   start();
   const token = ++version;
+  const a = decks[active];
+  if (a.paused) deckLevel(a, canFade() ? 0 : 1);
   try {
     await decks[active].play();
   } catch (e) {
@@ -172,16 +254,18 @@ async function play() {
 }
 export function pauseMusic() {
   version++;
-  decks[active].pause();
+  decks.forEach((a) => {
+    cancelFade(a);
+    a.pause();
+    deckLevel(a, 1);
+  });
+  prepare(decks[1 - active], list.value[index.value + 1]);
   playing.value = false;
 }
 export function toggle() {
   if (!current.value) return;
   if (decks[active].paused) void play();
-  else {
-    version++;
-    decks[active].pause();
-  }
+  else pauseMusic();
 }
 export const playId = ref(0);
 export function select(i: number) {
@@ -190,14 +274,21 @@ export function select(i: number) {
   version++;
   playId.value++;
   const old = decks[active];
-  old.pause();
+  const fading = canFade() && !!context && !old.paused && !old.ended;
+  const successor = decks[1 - active];
+  if (fadeTimers.has(successor)) {
+    cancelFade(successor);
+    successor.pause();
+  }
+  if (!fading) old.pause();
   old.ontimeupdate =
     old.onended =
     old.onplaying =
     old.onpause =
     old.ondurationchange =
+    old.onerror =
       null;
-  const preloaded = i === index.value + 1 && !!decks[1 - active].src;
+  const preloaded = prepared.get(successor) === t && !!successor.src;
   active = 1 - active;
   const a = decks[active];
   if (!preloaded) prepare(a, t);
@@ -206,9 +297,24 @@ export function select(i: number) {
   position.value = 0;
   duration.value = a.duration || 0;
   a.ondurationchange = () => (duration.value = a.duration || 0);
-  a.ontimeupdate = () => (position.value = a.currentTime);
+  a.ontimeupdate = () => {
+    position.value = a.currentTime;
+    // Overlap only in listening mode; keep exact ended-driven cue boundaries in recordings.
+    if (
+      canFade() &&
+      playing.value &&
+      a === decks[active] &&
+      !a.paused &&
+      Number.isFinite(a.duration) &&
+      a.duration > 3 &&
+      a.duration - a.currentTime < 0.65 &&
+      (mode.value !== 0 || index.value < list.value.length - 1)
+    )
+      advance(1, true);
+  };
   a.onplaying = () => {
     if (a.paused || a !== decks[active]) return;
+    deckLevel(a, 1, canFade() ? 0.65 : 0);
     window.dispatchEvent(new CustomEvent("track-playing", { detail: t }));
     playing.value = true;
     t.bad = false;
@@ -231,7 +337,16 @@ export function select(i: number) {
       advance(1, true);
     }
   };
-  prepare(old, list.value[i + 1]);
+  if (fading) {
+    deckLevel(old, 0, 0.55);
+    fadeTimers.set(
+      old,
+      window.setTimeout(() => {
+        fadeTimers.delete(old);
+        if (old !== decks[active]) prepare(old, list.value[index.value + 1]);
+      }, 600),
+    );
+  } else prepare(old, list.value[i + 1]);
   void play();
 }
 export function advance(dir: number, auto = false) {
@@ -257,6 +372,8 @@ export function advance(dir: number, auto = false) {
 export function clear() {
   version++;
   for (const a of decks) {
+    cancelFade(a);
+    deckLevel(a, 1);
     a.onended =
       a.onerror =
       a.ontimeupdate =
@@ -272,6 +389,51 @@ export function clear() {
   index.value = position.value = duration.value = 0;
   playing.value = false;
   error.value = "";
+}
+
+// System playback controls where supported. No permission or background-audio promise.
+if ("mediaSession" in navigator) {
+  const media = navigator.mediaSession;
+  const actions: [MediaSessionAction, MediaSessionActionHandler][] = [
+    ["play", () => window.dispatchEvent(new Event("pure-system-play"))],
+    ["pause", () => window.dispatchEvent(new Event("pure-system-pause"))],
+    ["previoustrack", () => advance(-1)],
+    ["nexttrack", () => advance(1)],
+    ["seekbackward", (d) => seek(position.value - (d.seekOffset ?? 10))],
+    ["seekforward", (d) => seek(position.value + (d.seekOffset ?? 10))],
+    [
+      "seekto",
+      (d) => {
+        if (d.seekTime !== undefined) seek(d.seekTime);
+      },
+    ],
+  ];
+  for (const [action, handler] of actions)
+    try {
+      media.setActionHandler(action, handler);
+    } catch {}
+  watch(
+    [current, playing],
+    () => {
+      try {
+        const t = current.value;
+        media.metadata =
+          t && typeof MediaMetadata !== "undefined"
+            ? new MediaMetadata({
+                title: t.title,
+                artist: t.artist,
+                album: "Pure Music",
+              })
+            : null;
+        media.playbackState = t
+          ? playing.value
+            ? "playing"
+            : "paused"
+          : "none";
+      } catch {}
+    },
+    { deep: true },
+  );
 }
 export function draw(
   canvas: HTMLCanvasElement,

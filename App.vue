@@ -32,6 +32,9 @@ import {
   current,
   index,
   error,
+  outputVolume,
+  setOutput,
+  gentleSwitch,
 } from "./player";
 import Stage from "./Stage.vue";
 import {
@@ -69,6 +72,9 @@ import {
 import { locked, digits, timerText, timer, awake, keepAwake } from "./studio";
 import Focus from "./Focus.vue";
 import Record from "./Record.vue";
+import SceneLibrary from "./SceneLibrary.vue";
+import type { Atmosphere } from "./favorites";
+import OfflinePanel from "./OfflinePanel.vue";
 import {
   output,
   prepareLock,
@@ -85,6 +91,16 @@ function apply(s: Parameters<typeof applyConfig>[0]) {
   photos.value.forEach((u) => URL.revokeObjectURL(u));
   photos.value = themes.map(() => "");
   applyConfig(s);
+  close();
+}
+function restoreAtmosphere(a: Atmosphere) {
+  applyConfig(a.config, true);
+  if (a.localMusic && sourceType.value === "local" && current.value)
+    musicWanted.value = true;
+  else if (a.localMusic)
+    homeMessage.value = "氛围已恢复，本地歌单需返回或重新导入";
+  if (a.timerOn) focus(true);
+  if (musicWanted.value || a.config.mix.length) startAll();
   close();
 }
 function ready() {
@@ -107,10 +123,9 @@ function open(item: string) {
   mixer.value = item === "背景音";
 }
 function choose(i: number, play: boolean) {
-  resetPhoto();
+  photoToken++;
   if (play) launch(i);
   else visual(i);
-  resetPhoto();
   close();
 }
 function reset() {
@@ -180,7 +195,9 @@ function wake() {
       (current.value || prefs.scene === 1 || activeSounds.value.length) &&
       !panel.value &&
       !error.value &&
-      !document.querySelector(":focus-visible,nav:hover")
+      !document.querySelector(
+        ":focus-visible,nav:hover,.quickbar:hover,.now:hover",
+      )
     )
       hidden.value = true;
   }, 3000);
@@ -312,13 +329,10 @@ onMounted(() => {
   );
   wake();
 });
-watch(
-  () => prefs.scene,
-  () => {
-    photoToken++;
-    wake();
-  },
-);
+watch([() => prefs.scene, themeId], () => {
+  photoToken++;
+  wake();
+});
 </script>
 <template>
   <div
@@ -405,24 +419,7 @@ watch(
           场景 · {{ theme.name }}<button @click="backgroundOnly">纯背景</button
           ><button title="关闭设置" @click="close"><X /></button>
         </header>
-        <div class="theme-list">
-          <div
-            v-for="(item, i) in themes"
-            :key="item.name"
-            :class="[
-              'preset',
-              item.art === 'room' ? 'study' : item.art,
-              { selected: i === themeId },
-            ]"
-          >
-            <strong
-              >{{ item.name }}<small>{{ item.desc }}</small></strong
-            >
-            <button @click="choose(i, false)">只换画面</button
-            ><button @click="choose(i, true)">开始</button>
-          </div>
-        </div>
-        <p>开始会载入整套声音与计时。只换画面保留当前播放与计时。</p>
+        <SceneLibrary @choose="choose" @apply="restoreAtmosphere" />
         <div class="tabs">
           <button
             v-for="(name, i) in names"
@@ -586,6 +583,13 @@ watch(
           <summary>七首完整署名</summary>
           <pre>{{ tracks.map((_, i) => credit(i)).join("\n\n") }}</pre>
         </details>
+        <button
+          :aria-pressed="gentleSwitch"
+          @click="gentleSwitch = !gentleSwitch"
+        >
+          柔和切歌 · {{ gentleSwitch ? "开" : "关" }}（录制时不交叠）
+        </button>
+        <OfflinePanel />
       </aside>
       <div v-if="error" role="alert">
         {{ error }}<button @click="error = ''"><X /></button>
@@ -598,7 +602,7 @@ watch(
           ><button title="关闭背景音面板" @click="close"><X /></button>
         </header>
         <label class="master"
-          >总音量<input
+          >背景音总量<input
             type="range"
             aria-label="背景音总音量"
             min="0"
@@ -684,6 +688,69 @@ watch(
             }}
           </button>
         </div>
+        <div class="quickbar" aria-label="快捷播放控制">
+          <button
+            title="上一首"
+            aria-label="上一首"
+            @click="advance(-1)"
+            :disabled="!current"
+          >
+            <SkipBack />
+          </button>
+          <button
+            title="下一首"
+            aria-label="下一首"
+            @click="advance(1)"
+            :disabled="!current"
+          >
+            <SkipForward />
+          </button>
+          <label title="所有声音总音量"
+            ><Volume2 /><input
+              type="range"
+              min="0"
+              max="1"
+              step=".01"
+              :value="outputVolume"
+              aria-label="总音量"
+              @input="
+                setOutput(Number(($event.target as HTMLInputElement).value))
+              "
+          /></label>
+          <button
+            title="调整背景音"
+            aria-label="调整背景音"
+            @click="open('背景音')"
+            :class="{ on: activeSounds.length }"
+          >
+            <AudioLines /><span>{{ activeSounds.length || "音" }}</span>
+          </button>
+          <button
+            v-if="remaining !== null"
+            class="quick-timer"
+            @click="open('专注')"
+            title="专注计时"
+          >
+            {{ digits }}
+          </button>
+          <label class="quick-progress" v-if="current && duration > 0"
+            ><span>{{ fmt(position) }}</span
+            ><input
+              type="range"
+              min="0"
+              max="100"
+              step=".1"
+              :value="percent"
+              aria-label="快速播放进度"
+              @input="
+                seek(
+                  (Number(($event.target as HTMLInputElement).value) *
+                    duration) /
+                    100,
+                )
+              "
+          /></label>
+        </div>
         <nav>
           <button v-for="item in entries" :key="item" @click="open(item)">
             {{ item }}
@@ -696,7 +763,7 @@ watch(
           ><button @click="lock" title="锁定输出 R"><Lock />锁定</button>
         </div>
         <small>{{
-          homeMessage || "R 或长按 1.5 秒解锁 · 录屏需外部开启"
+          homeMessage || "轻触画面唤醒 · R 或长按解锁 · 录屏需外部开启"
         }}</small>
       </div>
     </div>
@@ -1288,5 +1355,65 @@ summary {
 .controls .fast {
   max-width: calc(100vw - 24px);
   flex-wrap: wrap;
+}
+.quickbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 6px;
+  background: #121820df;
+  border: 1px solid #ffffff21;
+  border-radius: 22px;
+}
+.quickbar button {
+  padding: 0 7px;
+  border-radius: 14px;
+  gap: 4px;
+}
+.quickbar button.on {
+  background: #ffe1c1;
+  color: #30251d;
+}
+.quickbar label {
+  flex: 0 1 114px;
+  min-width: 65px;
+  gap: 4px;
+  padding: 0 4px;
+}
+.quickbar label input {
+  height: 44px;
+}
+.quickbar .quick-progress {
+  flex: 0 1 148px;
+  font-size: 11px;
+  min-width: 100px;
+}
+.quickbar .quick-timer {
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+}
+@media (max-width: 560px) {
+  .quickbar {
+    width: min(100%, 330px);
+    gap: 8px;
+  }
+  .quickbar label {
+    flex: 1;
+    min-width: 58px;
+  }
+  .quickbar .quick-progress {
+    flex: 0 0 100%;
+    height: 44px;
+    padding: 0 8px;
+  }
+  .quickbar .quick-progress input {
+    height: 44px;
+  }
+  .quickbar .quick-progress span {
+    min-width: 38px;
+  }
 }
 </style>

@@ -20,8 +20,10 @@ import {
   clear,
   select,
   list,
+  setOutput,
+  gentleSwitch,
 } from "./player";
-import { prefs, view, focus, wall, timer } from "./studio";
+import { prefs, view, focus, wall, timer, remaining } from "./studio";
 export const themeId = ref(0),
   theme = computed(() => themes[themeId.value]);
 export const wanted = ref<number[]>([...themes[0].mix]),
@@ -34,6 +36,11 @@ export const hasSound = computed(
 export const resumePending = ref(true);
 export const homeMessage = ref("");
 export const storageKey = "pure.session.1";
+type SceneView = (typeof prefs.views)[number];
+const sceneViews = new Map<number, { template: number; layers: SceneView }>();
+export const recentScenes = ref<number[]>([]);
+export const starredScenes = ref<number[]>([]);
+const visualKey = "pure.scenes.2";
 function remember() {
   try {
     localStorage.setItem(
@@ -55,6 +62,74 @@ function remember() {
 const valid = (n: number, max: number) =>
   Number.isInteger(n) && n >= 0 && n < max;
 const gain = (v: number) => Number.isFinite(v) && v >= 0 && v <= 1;
+function sceneIds(x: unknown): number[] {
+  return Array.isArray(x)
+    ? [...new Set(x.filter((i) => valid(i, themes.length)))].slice(
+        0,
+        themes.length,
+      )
+    : [];
+}
+try {
+  const data = JSON.parse(localStorage.getItem(visualKey) || "null");
+  if (data) {
+    recentScenes.value = sceneIds(data.recent);
+    starredScenes.value = sceneIds(data.stars);
+    for (const row of data.views ?? []) {
+      if (
+        !Array.isArray(row) ||
+        !valid(row[0], themes.length) ||
+        !valid(row[1]?.template, 3)
+      )
+        continue;
+      const layers = row[1]?.layers,
+        sample = prefs.views[0];
+      if (
+        layers &&
+        Object.keys(sample).every(
+          (k) => typeof layers[k] === typeof sample[k as keyof SceneView],
+        ) &&
+        Number.isFinite(layers.light) &&
+        Number.isFinite(layers.blur) &&
+        /^#[0-9a-f]{6}$/i.test(layers.hue)
+      ) {
+        const clean = { ...sample };
+        for (const k of Object.keys(sample) as (keyof SceneView)[])
+          if (typeof sample[k] === "boolean")
+            (clean as Record<string, unknown>)[k] = layers[k];
+        clean.light = Math.max(30, Math.min(130, layers.light));
+        clean.blur = Math.max(0, Math.min(25, layers.blur));
+        clean.hue = layers.hue;
+        sceneViews.set(row[0], { template: row[1].template, layers: clean });
+      }
+    }
+  }
+} catch {}
+function rememberVisual() {
+  sceneViews.set(themeId.value, {
+    template: prefs.scene,
+    layers: { ...view.value },
+  });
+  try {
+    localStorage.setItem(
+      visualKey,
+      JSON.stringify({
+        recent: recentScenes.value,
+        stars: starredScenes.value,
+        views: [...sceneViews],
+      }),
+    );
+  } catch {}
+}
+watch([themeId, view, recentScenes, starredScenes], rememberVisual, {
+  deep: true,
+  flush: "post",
+});
+export function starScene(i: number) {
+  starredScenes.value = starredScenes.value.includes(i)
+    ? starredScenes.value.filter((n) => n !== i)
+    : [...starredScenes.value, i];
+}
 export function validMix(ids: number[]) {
   return (
     Array.isArray(ids) &&
@@ -149,7 +224,7 @@ export function pickTrack(i: number) {
 // Keep local File references in this tab only. Album art is parsed again after switching back.
 const parked = ref<File[]>([]);
 export const localTracks = computed(() => parked.value);
-function parkLocal() {
+export function parkLocal() {
   parked.value = list.value.flatMap((t) => (t.file ? [t.file] : []));
 }
 export function forgetLocal() {
@@ -169,35 +244,55 @@ export function startAll() {
     pauseAll();
     return;
   }
-  if (musicWanted.value || !wanted.value.length) {
+  if (musicWanted.value) {
     if (current.value) toggle();
     else if (sourceType.value === "library") library(chosen.value);
     else homeMessage.value = "请在音乐中重新导入本地歌单，或点选内置曲目";
   }
   for (const i of wanted.value) sound(i);
+  if (!musicWanted.value && !wanted.value.length)
+    homeMessage.value = "请先选择音乐或背景音";
   resumePending.value = false;
 }
-export function visual(i: number) {
+window.addEventListener("pure-system-play", () => {
+  if (!hasSound.value) startAll();
+  else if (!playing.value) musicOnly();
+});
+window.addEventListener("pure-system-pause", pauseAll);
+export function visual(i: number, reset = false) {
+  if (!valid(i, themes.length)) return;
+  recentScenes.value = [i, ...recentScenes.value.filter((n) => n !== i)].slice(
+    0,
+    themes.length,
+  );
+  if (i === themeId.value && !reset) return;
+  rememberVisual();
+  const previous = { ...view.value };
   themeId.value = i;
   const t = theme.value;
-  prefs.scene = t.template;
+  const saved = !reset ? sceneViews.get(i) : undefined;
+  prefs.scene = saved?.template ?? t.template;
   const v = view.value;
-  Object.assign(v, {
-    art: true,
-    song: true,
-    disc: t.template === 0,
-    clock: !!t.minutes,
-    wave: t.template !== 1,
-    progress: t.template === 0,
-    detail: true,
-    motion: true,
-    light: 100,
-    blur: 0,
-    hue: t.hue,
-  });
+  Object.assign(
+    v,
+    saved?.layers ?? {
+      art: true,
+      song: reset ? true : previous.song,
+      disc: t.template === 0,
+      clock: !!t.minutes,
+      wave: reset ? t.template !== 1 : previous.wave,
+      progress: reset ? t.template === 0 : previous.progress,
+      detail: reset ? true : previous.detail,
+      motion: reset ? true : previous.motion,
+      light: reset ? 100 : previous.light,
+      blur: reset ? 0 : previous.blur,
+      hue: t.hue,
+    },
+  );
+  if (!reset && remaining.value !== null) v.clock = true;
 }
 export function launch(i: number) {
-  visual(i);
+  visual(i, true);
   const t = theme.value;
   silence();
   setLevel(0.36);
@@ -222,7 +317,9 @@ export function restoreDefaults() {
   clear();
   forgetLocal();
   wall();
-  visual(0);
+  sceneViews.clear();
+  visual(0, true);
+  sceneViews.clear();
   prefs.minutes = 25;
   prefs.vertical = innerWidth < innerHeight;
   sourceType.value = "library";
@@ -233,5 +330,7 @@ export function restoreDefaults() {
   levels.value.forEach((_, i) => setTrackLevel(i, 0.78));
   setLevel(0.42);
   loud(0.75);
+  setOutput(1);
+  gentleSwitch.value = true;
   homeMessage.value = "";
 }

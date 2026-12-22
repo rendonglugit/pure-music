@@ -36,24 +36,30 @@ defineExpose({ canvas });
     }"
     :style="{ '--accent': v.hue }"
   >
-    <div
-      class="backdrop"
-      :style="{
-        filter: 'brightness(' + v.light + '%) blur(' + v.blur + 'px)',
-        transform: v.blur ? 'scale(1.15)' : 'none',
-      }"
-    >
-      <Landscape
-        v-if="v.art && prefs.scene && !bg"
-        :scene="prefs.scene"
-        :vertical="vertical"
-      />
-      <div
-        v-if="v.art && bg"
-        class="photo"
-        :style="{ backgroundImage: 'url(' + bg + ')' }"
-      ></div>
-      <div v-if="!prefs.scene && v.art && !bg" class="warm"></div>
+    <div class="backdrop-holder">
+      <Transition name="backdrop-blend">
+        <div
+          class="backdrop"
+          :key="`${theme.art}-${prefs.scene}-${v.art}-${bg}`"
+          :style="{
+            filter: 'brightness(' + v.light + '%) blur(' + v.blur + 'px)',
+            transform: v.blur ? 'scale(1.15)' : 'none',
+          }"
+        >
+          <Landscape
+            v-if="v.art && prefs.scene && !bg"
+            :art="theme.art"
+            :scene="prefs.scene"
+            :vertical="vertical"
+          />
+          <div
+            v-if="v.art && bg"
+            class="photo"
+            :style="{ backgroundImage: 'url(' + bg + ')' }"
+          ></div>
+          <div v-if="!prefs.scene && v.art && !bg" class="warm"></div>
+        </div>
+      </Transition>
     </div>
     <div
       v-if="v.art && bg && (v.song || v.clock || v.progress)"
@@ -563,6 +569,28 @@ main.lake:not(.withDisc):is(.study, .cafe, .sea) section:has(h1)::before {
   inset: 0;
   pointer-events: none;
 }
+.backdrop-holder {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  isolation: isolate;
+}
+.backdrop-blend-leave-active {
+  z-index: 1;
+  transition: opacity 1.4s ease-in-out;
+  pointer-events: none;
+}
+.backdrop-blend-leave-to {
+  opacity: 0;
+}
+.quiet .backdrop-blend-leave-active {
+  transition: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .backdrop-blend-leave-active {
+    transition: none;
+  }
+}
 main.study .weather {
   bottom: 34%;
   background: repeating-linear-gradient(
@@ -588,6 +616,26 @@ main.study .weather {
 .sea .weather {
   background: radial-gradient(ellipse at 71% 41%, #ffd29636, transparent 48%);
   animation: breathe 8s ease-in-out infinite alternate;
+}
+main.sea .weather::after,
+main.sunset .weather::after {
+  content: "";
+  position: absolute;
+  inset: 61% 0 0;
+  background: repeating-linear-gradient(
+    174deg,
+    transparent 0 20px,
+    #ffe2b512 21px 22px,
+    transparent 23px 43px
+  );
+  mask-image: linear-gradient(transparent, #0008 35%, transparent 95%);
+  animation: ripple 20s ease-in-out infinite alternate;
+}
+@keyframes ripple {
+  to {
+    transform: translateX(3%) scale(1.05);
+    opacity: 0.45;
+  }
 }
 @keyframes breathe {
   to {
