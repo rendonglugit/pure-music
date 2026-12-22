@@ -1,1 +1,20 @@
-{"name":"pure-music","private":true,"type":"module","scripts":{"dev":"vite","build":"vue-tsc --noEmit && vite build --base=./","test":"python tests/check.py"},"dependencies":{"@vitejs/plugin-vue":"^6.1.2","lucide-vue-next":"^1.0.0","music-metadata":"^11.16.1","prettier":"^3.10.3","typescript":"^5.9.3","vite":"^7.3.8","vue":"^3.5.48","vue-tsc":"^3.4.4"}}
+{
+  "name": "pure-music",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vue-tsc --noEmit && vite build --base=./",
+    "test": "python tests/check.py"
+  },
+  "dependencies": {
+    "@vitejs/plugin-vue": "^6.1.2",
+    "lucide-vue-next": "^1.0.0",
+    "music-metadata": "^11.16.1",
+    "prettier": "^3.10.3",
+    "typescript": "^5.9.3",
+    "vite": "^7.3.8",
+    "vue": "^3.5.48",
+    "vue-tsc": "^3.4.4"
+  }
+}

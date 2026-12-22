@@ -1,0 +1,95 @@
+from playwright.sync_api import sync_playwright, expect
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from threading import Thread
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import subprocess, os
+
+proof=Path('proof').absolute()
+proof.mkdir(exist_ok=True)
+class Handler(SimpleHTTPRequestHandler):
+    def log_message(self,*args): pass
+with TemporaryDirectory() as tmp, sync_playwright() as pw:
+    Path(tmp,'pure-music').symlink_to(Path('dist').absolute())
+    os.chdir(tmp)
+    def ff(*args):
+        subprocess.run(['ffmpeg','-loglevel','error','-f','lavfi','-i',*args],check=True)
+    ff('gradients=s=600x600:c0=0x173550:c1=0xf09761:seed=4','-frames:v','1','cover.png')
+    ff('sine=frequency=330:duration=12','-i','cover.png','-map','0','-map','1','-c:v','copy','-metadata','title=After Rain','-metadata','artist=Lin · Piano','one.mp3')
+    ff('sine=frequency=660:duration=8','Dusk.wav')
+    Path('bad.mp3').write_bytes(b'broken')
+    server=ThreadingHTTPServer(('127.0.0.1',0),Handler)
+    Thread(target=server.serve_forever,daemon=True).start()
+    b=pw.chromium.launch(executable_path=os.getenv('CHROMIUM'),args=['--no-sandbox'])
+    p=b.new_page(viewport=dict(width=1280,height=720))
+    failures=[]
+    p.on('pageerror',lambda e:failures.append(str(e)))
+    p.on('response',lambda r: failures.append(r.url) if r.status>=400 else None)
+    p.set_default_timeout(5000)
+    p.goto(f'http://127.0.0.1:{server.server_port}/pure-music/')
+    p.reload()
+    def shot(name):
+        p.wait_for_timeout(900)
+        p.screenshot(path=proof/(name+'.png'))
+    def click(name):p.get_by_title(name,exact=True).click()
+    def files(*names):p.locator('input[type=file]').first.set_input_files(list(names))
+    h=p.locator('h1')
+    expect(h).to_have_text('Pure Music')
+    shot('empty')
+    click('播放')
+    files('one.mp3','bad.mp3','Dusk.wav')
+    expect(h).to_have_text('After Rain')
+    expect(p.locator('.artist')).to_have_text('Lin · Piano')
+    p.wait_for_function("document.querySelector('.label').style.backgroundImage.includes('blob:')")
+    p.wait_for_function("document.querySelector('canvas').getContext('2d').getImageData(0,45,1200,1).data.some(x=>x)")
+    click('暂停')
+    click('播放')
+    p.mouse.move(5,5)
+    shot('normal')
+    p.get_by_label("音量").press("ArrowLeft")
+    assert float(p.get_by_label("音量").input_value())<.75
+    p.get_by_label("进度").press("Home")
+    p.locator("main").click()
+    p.keyboard.press("ArrowRight")
+    p.wait_for_function("document.querySelector('footer span').innerText>='0:05'")
+    p.keyboard.press("ArrowLeft")
+    rect=p.locator('.disc').bounding_box()
+    click('锁定输出 R')
+    p.mouse.move(600,500)
+    p.keyboard.press('f')
+    shot('locked')
+    assert not p.locator('nav').count() and rect==p.locator('.disc').bounding_box()
+    expect(h).to_have_text('Dusk',timeout=16000)
+    assert not p.locator('[role=alert]').count()
+    assert not p.locator('.label').evaluate('e=>e.style.backgroundImage')
+    p.keyboard.press('r')
+    expect(p.get_by_role('alert')).to_contain_text('bad')
+    shot('error')
+    p.get_by_role('alert').locator('button').click()
+    click('上一首')
+    expect(h).to_have_text('After Rain')
+    click('比例')
+    p.set_viewport_size(dict(width=540,height=960))
+    p.keyboard.press('r')
+    shot('portrait')
+    p.mouse.down();p.wait_for_timeout(1600);p.mouse.up()
+    expect(p.locator('nav')).to_be_visible()
+    p.locator('input[type=file]').last.set_input_files('cover.png')
+    p.wait_for_function("document.querySelector('.photo').style.backgroundImage.includes('blob:')")
+    click('全屏 F')
+    p.wait_for_function('!!document.fullscreenElement')
+    click('全屏 F')
+    p.emulate_media(reduced_motion='reduce')
+    assert p.locator('.spin').evaluate('e=>getComputedStyle(e).animationName')=='none'
+    for _ in range(3):
+        click("下一首");expect(h).to_have_text("Dusk")
+        click("上一首");expect(h).to_have_text("After Rain")
+    click("频谱")
+    assert p.locator("canvas").evaluate("e=>e.style.visibility")=="hidden"
+    click('播放列表');p.get_by_text('清空').click()
+    files('bad.mp3')
+    expect(p.get_by_role('alert')).to_contain_text('bad')
+    assert not failures, failures
+    print('PASS Chromium',b.version)
+    b.close()
+    server.shutdown()

@@ -41,8 +41,7 @@ defineExpose({ canvas });
       ></canvas>
       <div class="line"><div :style="{ width: progress + '%' }"></div></div>
       <footer>
-        <span>{{ time }}</span
-        >{{ total }}
+        <span>{{ time }}</span>{{ total }}
       </footer>
     </section>
   </main>
@@ -98,9 +97,9 @@ main.vertical {
   top: 48%;
   transform: translate(-50%, -50%);
   background: repeating-radial-gradient(
-    #171616 0 0.09cqw,
-    #302e2b 0.12cqw,
-    #171616 0.18cqw
+    #171616 0 0.5px,
+    #2b2927 max(1.6px, 0.12cqw),
+    #171616 max(3px, 0.23cqw)
   );
   box-shadow:
     inset 0 0 0 0.38cqw #181716,

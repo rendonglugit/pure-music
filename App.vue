@@ -75,6 +75,10 @@ function lock() {
   if (!locked.value) wake();
 }
 function full() {
+  if (!document.fullscreenEnabled) {
+    error.value = "全屏不可用";
+    return;
+  }
   (document.fullscreenElement
     ? document.exitFullscreen()
     : document.documentElement.requestFullscreen()
@@ -198,8 +202,7 @@ onMounted(() => draw(stage.value.canvas));
             :title="'播放 ' + t.title"
             @click="select(i)"
           >
-            {{ t.bad ? "!" : i + 1 }}</button
-          ><input
+            {{ t.bad ? "!" : i + 1 }}</button><input
             aria-label="修改曲名"
             v-model="t.title"
             @input="t.edited = true"
