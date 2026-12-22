@@ -90,13 +90,20 @@ watch(timer, () => {
     localStorage.setItem(timerKey, JSON.stringify(timer));
   } catch {}
 });
-export const locked = ref(false);
+export const locked = ref(false),
+  recordMode = ref(false);
 export const phase = ref(0);
 let audio: AudioContext | undefined;
 function signal() {
   if (timer.stop && timer.type === 0)
     window.dispatchEvent(new Event("sleep-audio"));
-  if (locked.value || !timer.remind || !audio || audio.state !== "running")
+  if (
+    locked.value ||
+    recordMode.value ||
+    !timer.remind ||
+    !audio ||
+    audio.state !== "running"
+  )
     return;
   const tone = audio.createOscillator(),
     g = audio.createGain();

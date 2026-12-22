@@ -183,10 +183,12 @@ export function toggle() {
     decks[active].pause();
   }
 }
+export const playId = ref(0);
 export function select(i: number) {
   const t = list.value[i];
   if (!t) return;
   version++;
+  playId.value++;
   const old = decks[active];
   old.pause();
   old.ontimeupdate =
@@ -271,7 +273,11 @@ export function clear() {
   playing.value = false;
   error.value = "";
 }
-export function draw(canvas: HTMLCanvasElement, color: () => string) {
+export function draw(
+  canvas: HTMLCanvasElement,
+  color: () => string,
+  mirror: () => HTMLCanvasElement | undefined,
+) {
   const ctx = canvas.getContext("2d")!,
     bins = new Uint8Array(2048);
   let last = 0;
@@ -282,6 +288,7 @@ export function draw(canvas: HTMLCanvasElement, color: () => string) {
       (!playing.value && !activeSounds.value.length)
     ) {
       ctx.clearRect(0, 0, 1200, 140);
+      mirror()?.getContext("2d")?.clearRect(0, 0, 1200, 140);
       window.setTimeout(() => requestAnimationFrame(frame), 150);
       return;
     }
@@ -302,6 +309,12 @@ export function draw(canvas: HTMLCanvasElement, color: () => string) {
       for (; left < end; left++) peak = Math.max(peak, bins[left]);
       const h = peak * 0.51 + 4;
       ctx.fillRect(i * 12, 70 - h / 2, 5, h);
+    }
+    const replica = mirror();
+    if (replica) {
+      const copy = replica.getContext("2d");
+      copy?.clearRect(0, 0, 1200, 140);
+      copy?.drawImage(canvas, 0, 0);
     }
   }
   requestAnimationFrame(frame);

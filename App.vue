@@ -68,6 +68,29 @@ import {
 } from "./session";
 import { locked, digits, timerText, timer, awake, keepAwake } from "./studio";
 import Focus from "./Focus.vue";
+import Record from "./Record.vue";
+import {
+  output,
+  prepareLock,
+  count,
+  cancelLock,
+  safe,
+  rolling,
+  message,
+} from "./creator";
+import { applyConfig } from "./config";
+const replica = ref();
+function apply(s: Parameters<typeof applyConfig>[0]) {
+  photoToken++;
+  photos.value.forEach((u) => URL.revokeObjectURL(u));
+  photos.value = themes.map(() => "");
+  applyConfig(s);
+  close();
+}
+function ready() {
+  close();
+  prepareLock(lock);
+}
 const menu = ref("");
 const entries = ["场景", "音乐", "背景音", "专注", "录制"];
 function close() {
@@ -77,6 +100,7 @@ function close() {
 }
 function open(item: string) {
   close();
+  message.value = "";
   menu.value = item;
   panel.value = item === "场景";
   queue.value = item === "音乐";
@@ -150,6 +174,7 @@ function wake() {
   idle = window.setTimeout(() => {
     if (
       !menu.value &&
+      !safe.value &&
       !mixer.value &&
       !queue.value &&
       (current.value || prefs.scene === 1 || activeSounds.value.length) &&
@@ -161,6 +186,8 @@ function wake() {
   }, 3000);
 }
 function lock() {
+  cancelLock();
+  safe.value = false;
   locked.value = !locked.value;
   menu.value = "";
   mixer.value = false;
@@ -201,7 +228,7 @@ async function image(file: File) {
   }
 }
 function receive(files: File[]) {
-  if (locked.value) return;
+  if (locked.value || count.value) return;
   wake();
   const pic = files.find((f) => f.type.startsWith("image/"));
   if (pic) void image(pic);
@@ -234,6 +261,10 @@ window.onkeydown = (e) => {
   )
     return;
   const k = e.key.toLowerCase();
+  if (count.value) {
+    if (k === "escape") cancelLock();
+    return;
+  }
   if (k === "r" && !e.repeat) return lock();
   if (locked.value) return;
   wake();
@@ -274,7 +305,11 @@ function backgroundOnly() {
   v.value.art = true;
 }
 onMounted(() => {
-  draw(stage.value.canvas, () => v.value.hue);
+  draw(
+    stage.value.canvas,
+    () => v.value.hue,
+    () => replica.value?.canvas,
+  );
   wake();
 });
 watch(
@@ -309,7 +344,40 @@ watch(
       :total="fmt(duration)"
       :wave="v.wave"
     />
-    <div v-if="!locked" class="controls" :class="{ hidden }" @focusin="wake">
+    <Teleport v-if="output" :to="output">
+      <Stage
+        ref="replica"
+        :vertical="vertical"
+        :playing="playing"
+        :title="
+          current?.title ||
+          (!activeSounds.length && musicWanted && sourceType === 'library'
+            ? tracks[chosen].title
+            : '')
+        "
+        :artist="current?.artist || 'Kevin MacLeod'"
+        :cover="current?.cover"
+        :bg="bg"
+        :progress="percent"
+        :time="fmt(position)"
+        :total="fmt(duration)"
+        :wave="v.wave"
+      />
+    </Teleport>
+    <div
+      class="guides"
+      v-if="safe && !locked && !count"
+      :class="{ portrait: vertical }"
+    ></div>
+    <button v-if="count" class="precount" @click="cancelLock">
+      {{ count }} · 取消
+    </button>
+    <div
+      v-if="!locked && !count"
+      class="controls"
+      :class="{ hidden }"
+      @focusin="wake"
+    >
       <input
         hidden
         type="file"
@@ -325,15 +393,13 @@ watch(
         </header>
         <Focus />
       </aside>
-      <aside v-if="menu === '录制'">
-        <header>
-          录制准备<button @click="close"><X /></button>
-        </header>
-        <button @click="vertical = !vertical">
-          {{ vertical ? "9:16" : "16:9" }}</button
-        ><button @click="full">全屏</button
-        ><button @click="lock">锁定输出</button>
-      </aside>
+      <Record
+        v-if="menu === '录制'"
+        @close="close"
+        @prepare="ready"
+        @apply="apply"
+        @full="full"
+      />
       <aside class="settings" v-if="panel">
         <header>
           场景 · {{ theme.name }}<button @click="backgroundOnly">纯背景</button
@@ -624,6 +690,8 @@ watch(
           </button>
         </nav>
         <div class="fast">
+          <button v-if="safe" @click="safe = false">关闭安全区</button>
+          <button v-if="rolling" @click="open('录制')">● 时间轴</button>
           <button @click="full" title="全屏 F"><Maximize /></button
           ><button @click="lock" title="锁定输出 R"><Lock />锁定</button>
         </div>
@@ -1138,7 +1206,13 @@ summary {
 @media (max-width: 920px) {
   .dock {
     flex-direction: column;
+    flex-wrap: nowrap;
     gap: 8px;
+  }
+  .dock small {
+    flex-basis: auto;
+    max-width: 100%;
+    overflow-wrap: anywhere;
   }
   .dock nav {
     padding: 6px;
@@ -1171,5 +1245,48 @@ summary {
   .dock small {
     display: none;
   }
+}
+
+.guides {
+  pointer-events: none;
+  position: fixed;
+  width: min(100vw, 177.77778dvh);
+  aspect-ratio: 16/9;
+  box-shadow: inset 0 0 0 1px #fff9;
+}
+.guides:before {
+  content: "";
+  position: absolute;
+  inset: 5%;
+  border: 1px dashed white;
+  box-shadow: 0 0 0 1px #0004;
+}
+.guides.portrait {
+  width: min(100vw, 56.25dvh);
+  aspect-ratio: 9/16;
+}
+.guides.portrait:before {
+  inset: 10% 16% 22% 8%;
+}
+.precount {
+  position: fixed;
+  z-index: 5;
+  font-size: 36px;
+  padding: 28px;
+  color: white;
+  background: #151720ed;
+}
+@media (min-width: 1050px) {
+  .controls aside {
+    align-self: flex-end;
+    margin-right: 12px;
+  }
+}
+.controls .recorder {
+  max-height: min(90dvh, 100%);
+}
+.controls .fast {
+  max-width: calc(100vw - 24px);
+  flex-wrap: wrap;
 }
 </style>
