@@ -1,4 +1,5 @@
 import { computed, ref } from "vue";
+import {tracks,artist} from "./collection";
 import { parseBlob } from "music-metadata";
 import { landscapeAudio, sounds } from "./nature";
 export const mode = ref(0),
@@ -51,9 +52,9 @@ export function sound(id: number) {
   activeSounds.value = [...streams.keys()];
 }
 type Track = {
-  sample?: boolean;
+  builtin?: number;
   artistEdited?: boolean;
-  file: File;
+  file?: File;
   title: string;
   artist: string;
   cover?: string;
@@ -73,9 +74,10 @@ const decks = [new Audio(), new Audio()];
 let active = 0,
   version = 0;
 function prepare(a: HTMLAudioElement, t?: Track) {
-  if (a.src) URL.revokeObjectURL(a.src);
+  if (a.src.startsWith("blob:")) URL.revokeObjectURL(a.src);
   a.removeAttribute("src");
-  if (t) a.src = URL.createObjectURL(t.file);
+  if(t?.file) a.src=URL.createObjectURL(t.file)
+  else if(t?.builtin!==undefined) a.src=new URL('./music/'+tracks[t.builtin].id+'.mp3',document.baseURI).href
   a.load();
 }
 function start() {
@@ -107,23 +109,29 @@ export function seek(t: number) {
   if (duration.value)
     decks[active].currentTime = Math.max(0, Math.min(duration.value, t));
 }
-export function add(files: File[], sample = false) {
+export function library(i:number) {
+ clear()
+ list.value=tracks.map((t,builtin)=>({title:t.title,artist,builtin}))
+ select(i)
+}
+export function add(files: File[]) {
   if (!files.length) return;
+  if(current.value?.builtin!==undefined) clear()
   const first = !list.value.length,
     offset = list.value.length;
   for (const file of files)
     list.value.push({
       file,
       title: file.name.replace(/\.[^.]+$/, "") || file.name,
-      sample,
-      artist: sample ? "Dusk Passage" : "本地音乐",
+
+      artist: "本地音乐",
     });
   if (first) select(0);
   else prepare(decks[1 - active], list.value[index.value + 1]);
   void (async () => {
     for (const t of list.value.slice(offset)) {
       try {
-        const { common } = await parseBlob(t.file, { duration: false });
+        const { common } = await parseBlob(t.file!, { duration: false });
         if (!list.value.includes(t)) return;
         if (common.title?.trim() && !t.edited) t.title = common.title;
         if (!t.artistEdited && common.artist) t.artist = common.artist;
@@ -153,6 +161,11 @@ async function play() {
     error.value = "无法播放 · " + current.value.title;
     advance(1, true);
   }
+}
+export function pauseMusic(){
+ version++
+ decks[active].pause()
+ playing.value=false
 }
 export function toggle() {
   if (!current.value) return;
@@ -185,10 +198,12 @@ export function select(i: number) {
   a.ondurationchange = () => (duration.value = a.duration || 0);
   a.ontimeupdate = () => (position.value = a.currentTime);
   a.onplaying = () => {
+    if(a.paused||a!==decks[active])return
+    window.dispatchEvent(new CustomEvent("track-playing",{detail:t}))
     playing.value = true;
     t.bad = false;
   };
-  a.onpause = () => (playing.value = false);
+  a.onpause = () => {if(a.paused)playing.value=false};
   a.onended = () => advance(1, true);
   a.onerror = () => {
     if (
@@ -230,6 +245,7 @@ export function advance(dir: number, auto = false) {
 export function clear() {
   version++;
   for (const a of decks) {
+    a.onended=a.onerror=a.ontimeupdate=a.onpause=a.onplaying=a.ondurationchange=null;
     a.pause();
     prepare(a);
   }
