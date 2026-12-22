@@ -27,8 +27,8 @@ for freq in (330,660):
 movie='capture/session.mp4'
 with sync_playwright() as api:
     b=api.chromium.launch(executable_path=shutil.which('google-chrome'),headless=False,
-        ignore_default_args=['--mute-audio'],args=['--window-position=0,0','--window-size=1980,1260'])
-    p=b.new_page(viewport={'width':1920,'height':1080})
+        ignore_default_args=['--mute-audio'],args=['--disable-features=Translate,TranslateUI','--lang=zh-CN','--window-position=0,0','--window-size=1980,1260'])
+    p=b.new_page(locale='zh-CN',viewport={'width':1920,'height':1080})
     p.goto('https://rendonglugit.github.io/pure-music/')
     assert 'index-C8Tt9BpF.js' in p.content()
     p.bring_to_front()
@@ -76,7 +76,8 @@ mask[44:77,70:130]=False
 errors=[float(np.abs(frame-reference)[mask].mean()) for frame in frames]
 for i in [0,len(frames)//2,len(frames)-1]:
     Image.fromarray(frames[i]).save(f'capture/frame-{i}.png')
-report=dict(frames=len(frames),audioSeconds=len(samples)/48000,peakBackgroundMAE=max(errors),
+corner=float(np.abs(frames[:,:25,235:].astype(np.float32)-reference[:25,235:]).mean(axis=(1,2,3)).max())
+report=dict(cornerMAE=corner,frames=len(frames),audioSeconds=len(samples)/48000,peakBackgroundMAE=max(errors),
     minRMS=float(min(rms[2:-2])),first330=float(np.median(tones[10:40,0])),
     last660=float(np.median(tones[-40:-10,1])),titles=sorted(titles),before=before,after=after,offset=[left,top])
 print(report)
@@ -84,4 +85,4 @@ Path('capture/report.json').write_text(json.dumps(report,indent=2))
 with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as out:print('## FFmpeg · X11 + PulseAudio\n\n```json\n'+json.dumps(report,indent=2)+'\n```',file=out)
 assert titles=={'330','660'} and before==after
 assert 535<=len(frames)<=545 and 17.9<report['audioSeconds']<18.2
-assert max(errors)<8 and report['minRMS']>.001 and min(report['first330'],report['last660'])>.03
+assert corner<8 and max(errors)<8 and report['minRMS']>.001 and min(report['first330'],report['last660'])>.03
