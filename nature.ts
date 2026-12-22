@@ -1,58 +1,203 @@
-// Original seamless stereo soundscapes. Every modulation has an integer
-// number of periods. Droplets crossing the boundary wrap to the first frame.
+// Original stereo textures, generated only when switched on. No network samples.
+export const sounds = [
+  "雨声",
+  "海浪",
+  "溪流",
+  "风吹树林",
+  "夜间虫鸣",
+  "雷雨",
+  "篝火",
+  "风扇",
+  "白噪声",
+  "粉红噪声",
+  "棕噪声",
+];
+export const categories = [
+  { name: "自然", ids: [0, 1, 2, 3, 4, 5] },
+  { name: "室内", ids: [6, 7] },
+  { name: "噪音", ids: [8, 9, 10] },
+];
+const tau = 2 * Math.PI;
 export function landscapeAudio(ctx: AudioContext, kind: number) {
   const rate = 24000,
-    N = rate * 32,
-    b = ctx.createBuffer(2, N, rate);
+    length = [24, 32, 24, 29, 31, 36, 23, 17, 11, 13, 15][kind];
+  const frames = rate * length,
+    overlap = rate / 2;
+  const buffer = ctx.createBuffer(2, frames, rate);
   let seed = 981 + kind;
-  const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   for (let ear = 0; ear < 2; ear++) {
-    const a = b.getChannelData(ear);
+    const a = new Float32Array(frames + overlap);
     let bass = 0,
       mid = 0,
       high = 0,
-      slow = 0;
-    for (let i = 0; i < N; i++) {
-      const x = (2 * Math.PI * i) / N,
-        n = rand() * 2 - 1;
+      slow = 0,
+      brown = 0,
+      drift = 0;
+    const pink = new Float32Array(13);
+    for (let i = 0; i < a.length; i++) {
+      const n = random() * 2 - 1,
+        t = i / rate,
+        x = (tau * t) / length;
       bass += 0.022 * (n - bass);
       mid += 0.17 * (n - mid);
       high += 0.55 * (n - high);
       slow += 0.003 * (n - slow);
-      const swell =
-        (0.5 + 0.5 * Math.sin(x * 4 + 0.5 * Math.sin(x * 3) + ear * 0.13)) ** 2;
-      const foam =
-        (0.5 + 0.5 * Math.sin(x * 4 - 0.95 + 0.55 * Math.sin(x * 3))) ** 4;
-      a[i] =
-        kind === 0
-          ? (0.52 * bass + 0.19 * mid + 0.07 * high) *
-            (0.85 + 0.1 * Math.cos(x * 3) + 0.05 * Math.sin(x * 13))
-          : kind === 1
-            ? (bass - slow) * (0.28 + 1.45 * swell) +
-              mid * (0.05 + 0.32 * foam) +
-              high * 0.06 * foam
-            : 0.21 * bass + 0.23 * (mid - bass) + 0.055 * high;
-    }
-    for (let d = 0; d < (kind === 0 ? 1800 : kind === 1 ? 350 : 840); d++) {
-      const start = Math.floor(rand() * N),
-        pitch = kind === 2 ? 380 + rand() ** 2 * 1200 : 850 + rand() * 4400;
-      const amp = (0.01 + rand() ** 4 * 0.085) * (kind === 1 ? 0.25 : 1),
-        length = kind === 2 ? 0.09 + rand() * 0.09 : 0.012 + 0.035 * rand();
-      let phase = 0;
-      for (let j = 0; j < rate * length; j++) {
-        const u = j / rate / length;
-        phase +=
-          ((2 * Math.PI * pitch) / rate) *
-          (1 + (kind === 2 ? 0.58 : -0.12) * u);
-        a[(start + j) % N] +=
-          amp *
-          Math.min(1, u * 26) *
-          Math.exp(-6 * u) *
-          (Math.sin(phase) + (rand() - 0.5) * (kind === 2 ? 0.2 : 1.6));
+      switch (kind) {
+        case 0:
+        case 5:
+          a[i] =
+            (0.52 * bass + 0.19 * mid + 0.07 * high) *
+            (0.86 + 0.09 * Math.cos(x * 3) + 0.05 * Math.sin(x * 13));
+          break;
+        case 1: {
+          const wave = x * 4 + 0.5 * Math.sin(x * 3) + ear * 0.13;
+          const swell = (0.5 + 0.5 * Math.sin(wave)) ** 2,
+            foam = (0.5 + 0.5 * Math.sin(wave - 0.95)) ** 4;
+          a[i] =
+            (bass - slow) * (0.28 + 1.45 * swell) +
+            mid * (0.05 + 0.32 * foam) +
+            high * 0.06 * foam;
+          break;
+        }
+        case 2:
+          a[i] = 0.21 * bass + 0.23 * (mid - bass) + 0.055 * high;
+          break;
+        case 3: {
+          const gust =
+            (0.55 +
+              0.4 * Math.sin(3 * x + Math.sin(5 * x)) +
+              0.13 * Math.cos(9 * x)) **
+            2;
+          a[i] =
+            (bass - slow) * (0.45 + gust) +
+            (0.03 + 0.24 * gust) * (mid - bass) +
+            0.035 * high * (1 + Math.sin(41 * x) * 0.35);
+          break;
+        }
+        case 4:
+          a[i] = 0.41 * (bass - slow) + 0.05 * mid + 0.012 * high;
+          break;
+        case 6:
+          a[i] = 0.9 * (bass - slow) + 0.05 * mid;
+          break;
+        case 7: {
+          const blade = tau * 87 * t + 0.46 * Math.sin(2 * x);
+          a[i] =
+            (0.72 * (bass - slow) + 0.15 * mid + 0.022 * high) *
+              (0.94 + 0.06 * Math.sin(blade)) +
+            0.023 * Math.sin(blade) +
+            0.009 * Math.sin(blade * 2);
+          break;
+        }
+        case 8:
+          a[i] = n * 0.1;
+          break;
+        case 9: {
+          // Voss-McCartney: octave-spaced sample-and-hold bands plus white.
+          const k = Math.min(12, 31 - Math.clz32((i + 1) & -(i + 1)));
+          pink[k] = n;
+          let sum = random() * 2 - 1;
+          for (const band of pink) sum += band;
+          a[i] = sum * 0.034;
+          break;
+        }
+        case 10:
+          brown = 0.998 * brown + 0.022 * n;
+          drift += 0.00085 * (brown - drift);
+          a[i] = brown - drift;
+          break;
       }
     }
-    const delta = a[N - 1] - a[0];
-    for (let i = 0; i < 400; i++) a[i] += delta * (1 - i / 400);
+    // Short transient envelopes. Modulo addressing preserves tails at the seam.
+    function event(
+      at: number,
+      seconds: number,
+      fn: (u: number, t: number) => number,
+    ) {
+      const start = Math.floor(at * rate);
+      for (let j = 0; j < seconds * rate; j++) {
+        const u = j / (seconds * rate);
+        const index = (start + j) % frames;
+        const value = fn(u, j / rate) * Math.min(1, u * 45, (1 - u) * 30);
+        a[index] += value;
+        if (index < overlap) a[frames + index] += value;
+      }
+    }
+    if (kind <= 2 || kind === 5) {
+      for (let d = 0; d < length * [56, 11, 26, 0, 0, 69][kind]; d++) {
+        const hz =
+          kind === 2 ? 380 + random() ** 2 * 1200 : 850 + random() * 4000;
+        const amp = (0.01 + random() ** 4 * 0.085) * (kind === 1 ? 0.25 : 1);
+        event(
+          random() * length,
+          kind === 2 ? 0.09 + random() * 0.09 : 0.012 + 0.035 * random(),
+          (u, t) =>
+            amp *
+            Math.exp(-6 * u) *
+            (Math.sin(tau * hz * t * (1 + (kind === 2 ? 0.29 : -0.06) * u)) +
+              (random() - 0.5) * (kind === 2 ? 0.2 : 1.6)),
+        );
+      }
+    }
+    if (kind === 5)
+      for (const at of [3, 21]) {
+        let rumble = 0;
+        event(at, 8, (u, t) => {
+          rumble += 0.014 * (random() * 2 - 1 - rumble);
+          return (
+            rumble *
+            Math.exp(-3 * u) *
+            Math.min(1, 8 * u) *
+            (3 + Math.cos(t * 7) + 0.6 * Math.cos(t * 11))
+          );
+        });
+      }
+    if (kind === 4)
+      for (let d = 0; d < 47; d++) {
+        const hz = 2100 + random() * 1300,
+          beat = 0.067 + random() * 0.04,
+          start = random() * length;
+        for (let j = 0; j < 4; j++)
+          event(
+            start + j * beat,
+            0.052,
+            (u, t) =>
+              0.024 *
+              Math.sin(u * Math.PI) ** 2 *
+              Math.sin(tau * hz * t * (1 + 0.016 * u)),
+          );
+      }
+    if (kind === 6)
+      for (let d = 0; d < 340; d++) {
+        const amp = 0.06 + random() ** 4 * 0.38,
+          hz = 200 + random() * 1000;
+        event(
+          random() * length,
+          0.015 + random() * 0.09,
+          (u, t) =>
+            amp *
+            Math.exp(-6 * u) *
+            (0.7 * Math.sin(tau * hz * t * (1 - 0.4 * u)) + random() - 0.5),
+        );
+      }
+    const dest = buffer.getChannelData(ear);
+    let energy = 0;
+    for (let i = 0; i < frames; i++) {
+      const gain = (Math.min(1, i / overlap) * Math.PI) / 2;
+      dest[i] =
+        i < overlap
+          ? a[i] * Math.sin(gain) + a[i + frames] * Math.cos(gain)
+          : a[i];
+      energy += dest[i] ** 2;
+    }
+    const target = [
+      0.082, 0.092, 0.075, 0.08, 0.062, 0.092, 0.087, 0.076, 0.044, 0.061,
+      0.094,
+    ][kind];
+    const scale = target / Math.sqrt(energy / frames);
+    for (let i = 0; i < frames; i++)
+      dest[i] = 0.68 * Math.tanh((dest[i] * scale) / 0.68);
   }
-  return b;
+  return buffer;
 }

@@ -1,37 +1,54 @@
 import { computed, ref } from "vue";
 import { parseBlob } from "music-metadata";
-import { landscapeAudio } from "./nature";
+import { landscapeAudio, sounds } from "./nature";
 export const mode = ref(0),
-  nature = ref(-1),
-  level = ref(0.36);
-let stream: AudioBufferSourceNode | undefined, ambient: GainNode | undefined;
+  level = ref(0.42),
+  levels = ref(sounds.map(() => 0.78)),
+  activeSounds = ref<number[]>([]);
+const streams = new Map<
+  number,
+  { source: AudioBufferSourceNode; mix: GainNode }
+>();
+let ambient: GainNode;
 export function setLevel(value: number) {
   level.value = value;
-  ambient?.gain.setTargetAtTime(value, context.currentTime, 0.04);
+  ambient?.gain.setTargetAtTime(value, context.currentTime, 0.045);
 }
-export function sound(kind: number) {
+export function setTrackLevel(id: number, value: number) {
+  levels.value[id] = value;
+  streams.get(id)?.mix.gain.setTargetAtTime(value, context.currentTime, 0.045);
+}
+function stopSound(id: number) {
+  const node = streams.get(id);
+  if (!node) return;
+  const { source, mix } = node;
+  mix.gain.setTargetAtTime(0, context.currentTime, 0.045);
+  source.onended = () => {
+    source.disconnect();
+    mix.disconnect();
+    source.buffer = null;
+  };
+  source.stop(context.currentTime + 0.32);
+  streams.delete(id);
+  activeSounds.value = [...streams.keys()];
+}
+export function silence() {
+  for (const id of streams.keys()) stopSound(id);
+}
+export function sound(id: number) {
+  if (streams.has(id)) return stopSound(id);
+  if (streams.size >= 3) return;
   start();
-  if (stream && ambient) {
-    ambient.gain.setTargetAtTime(0, context.currentTime, 0.04);
-    stream.stop(context.currentTime + 0.24);
-    stream = undefined;
-    ambient = undefined;
-  }
-  if (nature.value === kind || kind < 0) {
-    nature.value = -1;
-    return;
-  }
   const source = context.createBufferSource(),
     mix = context.createGain();
-  source.buffer = landscapeAudio(context, kind);
+  source.buffer = landscapeAudio(context, id);
   source.loop = true;
-  source.connect(mix).connect(analyser);
+  source.connect(mix).connect(ambient);
   mix.gain.value = 0;
-  mix.gain.setTargetAtTime(level.value, context.currentTime, 0.12);
+  mix.gain.setTargetAtTime(levels.value[id], context.currentTime, 0.14);
   source.start();
-  nature.value = kind;
-  stream = source;
-  ambient = mix;
+  streams.set(id, { source, mix });
+  activeSounds.value = [...streams.keys()];
 }
 type Track = {
   sample?: boolean;
@@ -68,7 +85,16 @@ function start() {
     analyser.fftSize = 4096;
     master = context.createGain();
     master.gain.value = volume.value;
-    master.connect(analyser).connect(context.destination);
+    ambient = context.createGain();
+    ambient.gain.value = level.value;
+    const limiter = context.createDynamicsCompressor();
+    limiter.threshold.value = -4;
+    limiter.knee.value = 4;
+    limiter.ratio.value = 18;
+    limiter.attack.value = 0.002;
+    limiter.release.value = 0.17;
+    ambient.connect(limiter);
+    master.connect(limiter).connect(analyser).connect(context.destination);
     decks.forEach((a) => context.createMediaElementSource(a).connect(master));
   }
   void context.resume();
@@ -221,7 +247,7 @@ export function draw(canvas: HTMLCanvasElement, color: () => string) {
     if (
       !analyser ||
       canvas.style.visibility === "hidden" ||
-      (!playing.value && nature.value < 0)
+      (!playing.value && !activeSounds.value.length)
     ) {
       ctx.clearRect(0, 0, 1200, 140);
       window.setTimeout(() => requestAnimationFrame(frame), 150);

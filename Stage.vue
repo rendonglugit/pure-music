@@ -90,8 +90,8 @@ defineExpose({ canvas });
       <div class="caption" v-if="v.detail && !prefs.scene">
         <i></i>STEREO　/　33 ⅓ RPM
       </div>
-      <h1 v-if="v.song" :key="title">{{ title }}</h1>
-      <div v-if="v.song" class="artist">{{ artist }}</div>
+      <h1 v-if="v.song && title" :key="title">{{ title }}</h1>
+      <div v-if="v.song && title" class="artist">{{ artist }}</div>
       <canvas
         ref="canvas"
         :style="{ visibility: wave ? 'visible' : 'hidden' }"
