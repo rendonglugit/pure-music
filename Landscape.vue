@@ -1,15 +1,19 @@
 <script setup lang="ts">
+import { mural } from "./murals";
+import { theme } from "./session";
 import { ref, watchEffect } from "vue";
 const props = defineProps<{ scene: number; vertical: boolean }>();
 const paper = ref<HTMLCanvasElement>();
 watchEffect(() => {
   const el = paper.value;
   if (!el) return;
-  const night = props.scene === 2,
+  const night = theme.value.art === "lake",
     tall = props.vertical;
   const w = (el.width = tall ? 1080 : 1920),
     h = (el.height = tall ? 1920 : 1080);
   const c = el.getContext("2d")!;
+  if (!["forest", "lake"].includes(theme.value.art))
+    return mural(c, theme.value.art, w, h);
   let seed = 134;
   const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   function wash(y: number, colors: string[]) {

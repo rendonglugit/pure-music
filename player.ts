@@ -1,5 +1,5 @@
 import { computed, ref } from "vue";
-import {tracks,artist} from "./collection";
+import { tracks, artist } from "./collection";
 import { parseBlob } from "music-metadata";
 import { landscapeAudio, sounds } from "./nature";
 export const mode = ref(0),
@@ -76,8 +76,12 @@ let active = 0,
 function prepare(a: HTMLAudioElement, t?: Track) {
   if (a.src.startsWith("blob:")) URL.revokeObjectURL(a.src);
   a.removeAttribute("src");
-  if(t?.file) a.src=URL.createObjectURL(t.file)
-  else if(t?.builtin!==undefined) a.src=new URL('./music/'+tracks[t.builtin].id+'.mp3',document.baseURI).href
+  if (t?.file) a.src = URL.createObjectURL(t.file);
+  else if (t?.builtin !== undefined)
+    a.src = new URL(
+      "./music/" + tracks[t.builtin].id + ".mp3",
+      document.baseURI,
+    ).href;
   a.load();
 }
 function start() {
@@ -109,14 +113,18 @@ export function seek(t: number) {
   if (duration.value)
     decks[active].currentTime = Math.max(0, Math.min(duration.value, t));
 }
-export function library(i:number) {
- clear()
- list.value=tracks.map((t,builtin)=>({title:t.title,artist,builtin}))
- select(i)
+export function library(i: number) {
+  clear();
+  list.value = tracks.map((t, builtin) => ({
+    title: t.title,
+    artist,
+    builtin,
+  }));
+  select(i);
 }
 export function add(files: File[]) {
   if (!files.length) return;
-  if(current.value?.builtin!==undefined) clear()
+  if (current.value?.builtin !== undefined) clear();
   const first = !list.value.length,
     offset = list.value.length;
   for (const file of files)
@@ -162,10 +170,10 @@ async function play() {
     advance(1, true);
   }
 }
-export function pauseMusic(){
- version++
- decks[active].pause()
- playing.value=false
+export function pauseMusic() {
+  version++;
+  decks[active].pause();
+  playing.value = false;
 }
 export function toggle() {
   if (!current.value) return;
@@ -198,12 +206,14 @@ export function select(i: number) {
   a.ondurationchange = () => (duration.value = a.duration || 0);
   a.ontimeupdate = () => (position.value = a.currentTime);
   a.onplaying = () => {
-    if(a.paused||a!==decks[active])return
-    window.dispatchEvent(new CustomEvent("track-playing",{detail:t}))
+    if (a.paused || a !== decks[active]) return;
+    window.dispatchEvent(new CustomEvent("track-playing", { detail: t }));
     playing.value = true;
     t.bad = false;
   };
-  a.onpause = () => {if(a.paused)playing.value=false};
+  a.onpause = () => {
+    if (a.paused) playing.value = false;
+  };
   a.onended = () => advance(1, true);
   a.onerror = () => {
     if (
@@ -245,7 +255,13 @@ export function advance(dir: number, auto = false) {
 export function clear() {
   version++;
   for (const a of decks) {
-    a.onended=a.onerror=a.ontimeupdate=a.onpause=a.onplaying=a.ondurationchange=null;
+    a.onended =
+      a.onerror =
+      a.ontimeupdate =
+      a.onpause =
+      a.onplaying =
+      a.ondurationchange =
+        null;
     a.pause();
     prepare(a);
   }

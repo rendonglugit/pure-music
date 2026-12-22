@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { theme } from "./session";
+import { timerText } from "./studio";
 import { ref } from "vue";
 import Landscape from "./Landscape.vue";
 import { view as v, prefs, digits, date, remaining, end } from "./studio";
@@ -21,6 +23,11 @@ defineExpose({ canvas });
   <main
     :class="{
       vertical,
+      [theme.art === 'room'
+        ? 'study'
+        : theme.art === 'lake'
+          ? 'sunset'
+          : theme.art]: true,
       still: prefs.scene === 1,
       lake: prefs.scene === 2,
       quiet: !v.motion,
@@ -52,7 +59,16 @@ defineExpose({ canvas });
       v-if="v.art && bg && (v.song || v.clock || v.progress)"
       class="shade"
     ></div>
-    <div class="birds" v-if="v.art && v.detail && prefs.scene && !bg">
+    <div
+      class="birds"
+      v-if="
+        v.art &&
+        v.detail &&
+        prefs.scene &&
+        !bg &&
+        ['lake', 'forest', 'sea'].includes(theme.art)
+      "
+    >
       <svg
         viewBox="0 0 160 70"
         fill="none"
@@ -64,6 +80,7 @@ defineExpose({ canvas });
         />
       </svg>
     </div>
+    <div class="weather" v-if="v.art && v.motion && v.detail && !bg"></div>
     <div v-show="v.disc" class="disc">
       <div class="spin" :class="{ playing }">
         <div
@@ -75,15 +92,7 @@ defineExpose({ canvas });
     <div class="clock" v-if="v.clock">
       <time>{{ digits }}</time>
       <div v-if="v.detail">
-        {{
-          remaining === null
-            ? date
-            : remaining === 0
-              ? "专注完成"
-              : end
-                ? "专 注 中"
-                : "已暂停"
-        }}
+        {{ timerText || date }}
       </div>
     </div>
     <section>
@@ -516,5 +525,73 @@ main.vertical.withDisc time {
 }
 main .clock div {
   color: color-mix(in srgb, var(--ink) 70%, var(--accent));
+}
+
+main.night {
+  --ink: #fff7df;
+  --muted: #d3dff2;
+}
+main.night .shade {
+  background: #0f162c85;
+}
+main.study .clock {
+  left: 27%;
+  top: 27%;
+}
+main.night .clock {
+  top: 43%;
+}
+main.vertical.study .clock {
+  left: 41%;
+  top: 28%;
+}
+main.vertical.study .clock time {
+  font-size: 13cqw;
+}
+main.vertical:not(.withDisc):is(.study, .cafe, .sea) section {
+  top: 67%;
+}
+main:is(.study, .cafe) section {
+  top: 80%;
+  text-shadow: 0 1px 6px #150c13;
+}
+main.lake:not(.withDisc):is(.study, .cafe, .sea) section:has(h1)::before {
+  background: radial-gradient(ellipse at 32% 50%, #14111cc9, transparent 78%);
+}
+.weather {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+main.study .weather {
+  bottom: 34%;
+  background: repeating-linear-gradient(
+    102deg,
+    #bde5ff22 0 1px,
+    transparent 2px 51px
+  );
+  mask: repeating-linear-gradient(
+    180deg,
+    transparent 0 40px,
+    #0007 67px,
+    transparent 100px
+  );
+  animation: rain 5s linear infinite;
+}
+@keyframes rain {
+  to {
+    mask-position: 0 300px;
+  }
+}
+.night .weather,
+.cafe .weather,
+.sea .weather {
+  background: radial-gradient(ellipse at 71% 41%, #ffd29636, transparent 48%);
+  animation: breathe 8s ease-in-out infinite alternate;
+}
+@keyframes breathe {
+  to {
+    opacity: 0.12;
+  }
 }
 </style>

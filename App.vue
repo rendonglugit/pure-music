@@ -44,7 +44,69 @@ import {
   end,
   remaining,
 } from "./studio";
-import { demo } from "./demo";
+import { themes, tracks, credit, source, license } from "./collection";
+import {
+  theme,
+  themeId,
+  hasSound,
+  startAll,
+  pauseAll,
+  pickTrack,
+  musicOnly,
+  background,
+  visual,
+  launch,
+  restoreDefaults,
+  wanted,
+  chosen,
+  homeMessage,
+  sourceType,
+  localTracks,
+  forgetLocal,
+  resumePending,
+  musicWanted,
+} from "./session";
+import { locked, digits, timerText, timer, awake, keepAwake } from "./studio";
+import Focus from "./Focus.vue";
+const menu = ref("");
+const entries = ["场景", "音乐", "背景音", "专注", "录制"];
+function close() {
+  menu.value = "";
+  queue.value = panel.value = mixer.value = false;
+  wake();
+}
+function open(item: string) {
+  close();
+  menu.value = item;
+  panel.value = item === "场景";
+  queue.value = item === "音乐";
+  mixer.value = item === "背景音";
+}
+function choose(i: number, play: boolean) {
+  resetPhoto();
+  if (play) launch(i);
+  else visual(i);
+  resetPhoto();
+  close();
+}
+function reset() {
+  photos.value.forEach((url) => URL.revokeObjectURL(url));
+  photos.value = themes.map(() => "");
+  restoreDefaults();
+  Object.assign(timer, { type: 0, rest: 5, stop: false, remind: false });
+  if (awake.value) void keepAwake();
+  close();
+}
+const copyNote = ref("");
+async function copy(text: string) {
+  try {
+    await navigator.clipboard.writeText(text);
+    copyNote.value = "已复制";
+  } catch {
+    copyNote.value = "请选中文本手动复制";
+  }
+}
+window.addEventListener("sleep-audio", pauseAll);
 import {
   editQueue,
   mode,
@@ -60,15 +122,14 @@ import { categories, sounds } from "./nature";
 const mixer = ref(false),
   category = ref(0);
 const panel = ref(false),
-  photos = ref(["", "", ""]),
-  bg = computed(() => photos.value[prefs.scene]);
+  photos = ref(themes.map(() => "")),
+  bg = computed(() => photos.value[themeId.value]);
 const resetPhoto = () => {
   photoToken++;
   URL.revokeObjectURL(bg.value);
-  photos.value[prefs.scene] = "";
+  photos.value[themeId.value] = "";
 };
 const vertical = toRef(prefs, "vertical"),
-  locked = ref(false),
   hidden = ref(false),
   queue = ref(false);
 const stage = ref(),
@@ -88,6 +149,7 @@ function wake() {
   clearTimeout(idle);
   idle = window.setTimeout(() => {
     if (
+      !menu.value &&
       !mixer.value &&
       !queue.value &&
       (current.value || prefs.scene === 1 || activeSounds.value.length) &&
@@ -100,6 +162,7 @@ function wake() {
 }
 function lock() {
   locked.value = !locked.value;
+  menu.value = "";
   mixer.value = false;
   queue.value = false;
   panel.value = false;
@@ -119,7 +182,7 @@ function full() {
   ).catch(() => (error.value = "全屏不可用"));
 }
 async function image(file: File) {
-  const target = prefs.scene,
+  const target = themeId.value,
     token = ++photoToken,
     url = URL.createObjectURL(file),
     img = new Image();
@@ -143,7 +206,7 @@ function receive(files: File[]) {
   const pic = files.find((f) => f.type.startsWith("image/"));
   if (pic) void image(pic);
   const audio = files.filter((f) => !f.type.startsWith("image/"));
-  if (audio.length && list.value.length === 1 && current.value?.sample) clear();
+  if (audio.length) forgetLocal();
   add(audio);
 }
 function input(e: Event) {
@@ -175,6 +238,7 @@ window.onkeydown = (e) => {
   if (locked.value) return;
   wake();
   if (k === "h") {
+    menu.value = "";
     mixer.value = false;
     queue.value = false;
     panel.value = false;
@@ -182,6 +246,7 @@ window.onkeydown = (e) => {
   }
   if (k === "f") full();
   if (k === "escape") {
+    menu.value = "";
     mixer.value = false;
     queue.value = false;
     panel.value = false;
@@ -189,17 +254,13 @@ window.onkeydown = (e) => {
   if (e.target instanceof HTMLInputElement) return;
   if (k === " " && !(e.target instanceof HTMLButtonElement)) {
     e.preventDefault();
-    playDemo();
+    startAll();
   }
   if (k === "arrowright" || k === "arrowleft")
     seek(position.value + (k === "arrowright" ? 5 : -5));
   if (k === "arrowup" || k === "arrowdown")
     loud(volume.value + (k === "arrowup" ? 0.05 : -0.05));
 };
-function playDemo() {
-  if (!current.value) add([demo()], true);
-  else toggle();
-}
 function backgroundOnly() {
   for (const k of [
     "disc",
@@ -234,8 +295,13 @@ watch(
       ref="stage"
       :vertical="vertical"
       :playing="playing"
-      :title="current?.title || (activeSounds.length ? '' : '暮色航线')"
-      :artist="current?.artist || (activeSounds.length ? '' : 'Dusk Passage')"
+      :title="
+        current?.title ||
+        (!activeSounds.length && musicWanted && sourceType === 'library'
+          ? tracks[chosen].title
+          : '')
+      "
+      :artist="current?.artist || 'Kevin MacLeod'"
       :cover="current?.cover"
       :bg="bg"
       :progress="percent"
@@ -253,31 +319,54 @@ watch(
         @change="input"
       />
       <input hidden type="file" ref="photo" accept="image/*" @change="input" />
-      <div v-if="!mixer && !queue && !panel" class="switcher">
-        <button
-          v-for="(name, i) in names"
-          :key="name"
-          :aria-pressed="prefs.scene === i"
-          @click="prefs.scene = i"
-        >
-          {{ ["黑胶", "静谧", "远景"][i] }} <span>{{ name }}</span>
-        </button>
-        <button
-          title="画面与计时"
-          @click="
-            queue = false;
-            panel = !panel;
-          "
-        >
-          调画面 · 计时
-        </button>
-      </div>
+      <aside v-if="menu === '专注'">
+        <header>
+          专注与休息<button title="关闭专注" @click="close"><X /></button>
+        </header>
+        <Focus />
+      </aside>
+      <aside v-if="menu === '录制'">
+        <header>
+          录制准备<button @click="close"><X /></button>
+        </header>
+        <button @click="vertical = !vertical">
+          {{ vertical ? "9:16" : "16:9" }}</button
+        ><button @click="full">全屏</button
+        ><button @click="lock">锁定输出</button>
+      </aside>
       <aside class="settings" v-if="panel">
         <header>
-          构图 · {{ names[prefs.scene]
-          }}<button @click="backgroundOnly">纯背景</button
-          ><button title="关闭设置" @click="panel = false"><X /></button>
+          场景 · {{ theme.name }}<button @click="backgroundOnly">纯背景</button
+          ><button title="关闭设置" @click="close"><X /></button>
         </header>
+        <div class="theme-list">
+          <div
+            v-for="(item, i) in themes"
+            :key="item.name"
+            :class="[
+              'preset',
+              item.art === 'room' ? 'study' : item.art,
+              { selected: i === themeId },
+            ]"
+          >
+            <strong
+              >{{ item.name }}<small>{{ item.desc }}</small></strong
+            >
+            <button @click="choose(i, false)">只换画面</button
+            ><button @click="choose(i, true)">开始</button>
+          </div>
+        </div>
+        <p>开始会载入整套声音与计时。只换画面保留当前播放与计时。</p>
+        <div class="tabs">
+          <button
+            v-for="(name, i) in names"
+            :key="name"
+            :aria-pressed="prefs.scene === i"
+            @click="prefs.scene = i"
+          >
+            {{ name }}
+          </button>
+        </div>
         <div class="layout">
           <button title="比例" @click="vertical = !vertical">
             画幅 {{ vertical ? "9:16" : "16:9" }}</button
@@ -310,38 +399,31 @@ watch(
             v-model.number="v.blur"
           /><input aria-label="主题色" type="color" v-model="v.hue" />
         </div>
-        <div>
-          <button v-if="bg" @click="resetPhoto">恢复插画</button
-          ><button @click="wall">实时时钟</button>
-        </div>
-        <div>
-          <input
-            aria-label="专注分钟"
-            type="number"
-            min="1"
-            max="180"
-            v-model.number="prefs.minutes"
-          />分钟<button @click="focus()">
-            {{ end ? "暂停计时" : remaining ? "继续计时" : "开始专注" }}</button
-          ><button @click="focus(true)">重新开始</button>
-        </div>
+        <button v-if="bg" @click="resetPhoto">恢复插画</button>
+        <details>
+          <summary>重置设置</summary>
+          <button @click="reset">恢复默认并清空本次歌单</button>
+        </details>
       </aside>
       <aside v-if="queue">
         <header>
-          我的歌单 · {{ list.length
+          音乐 · {{ list.length
           }}<button
             @click="
               clear();
-              queue = false;
+              forgetLocal();
+              musicWanted = false;
+              close();
             "
           >
             清空</button
-          ><button title="关闭" @click="queue = false"><X /></button>
+          ><button title="关闭" @click="close"><X /></button>
         </header>
         <div class="music-actions">
           <button title="添加音乐" @click="music?.click()">
             <FolderPlus />导入音乐</button
-          ><button v-if="!current" @click="playDemo">试听原创示例</button
+          ><button @click="musicOnly">
+            {{ playing ? "暂停音乐" : "播放音乐" }}</button
           ><button title="播放顺序" @click="mode = (mode + 1) % 4">
             {{ ["顺序", "循环", "单曲", "随机"][mode] }}
           </button>
@@ -375,8 +457,21 @@ watch(
             "
           />
         </label>
-        <p v-else>选择或拖入本地音乐，文件仅在本机播放。</p>
-        <div class="songRow" v-for="(t, i) in list" :key="i">
+        <p v-else>点选下方完整曲目，或拖入本地文件。</p>
+        <div>
+          <button title="上一首" @click="advance(-1)" :disabled="!current">
+            <SkipBack /></button
+          ><span>{{ fmt(position) }} / {{ fmt(duration) }}</span
+          ><button title="下一首" @click="advance(1)" :disabled="!current">
+            <SkipForward />
+          </button>
+        </div>
+        <div
+          class="songRow"
+          v-for="(t, i) in list"
+          v-show="t.builtin === undefined"
+          :key="i"
+        >
           <button
             :class="{ on: index === i }"
             :title="'播放 ' + t.title"
@@ -395,6 +490,36 @@ watch(
             ↑</button
           ><button title="移除" @click="editQueue(i, false)">×</button>
         </div>
+        <button
+          v-if="localTracks.length"
+          @click="
+            add([...localTracks]);
+            forgetLocal();
+          "
+        >
+          返回本地歌单
+        </button>
+        <strong>精选 · Kevin MacLeod</strong>
+        <div class="song" v-for="(t, i) in tracks" :key="t.id">
+          <button :aria-pressed="current?.builtin === i" @click="pickTrack(i)">
+            {{ t.title }}<span>{{ t.length }}</span>
+          </button>
+          <p>
+            {{ t.style }} ·
+            <a target="_blank" rel="noopener" :href="source(i)">来源</a>
+          </p>
+          <button @click="copy(credit(i))">署名</button>
+        </div>
+        <p>
+          录音已转码。发布请注明
+          <a :href="license" target="_blank">CC BY 4.0</a> 与来源。{{
+            copyNote
+          }}
+        </p>
+        <details>
+          <summary>七首完整署名</summary>
+          <pre>{{ tracks.map((_, i) => credit(i)).join("\n\n") }}</pre>
+        </details>
       </aside>
       <div v-if="error" role="alert">
         {{ error }}<button @click="error = ''"><X /></button>
@@ -402,9 +527,9 @@ watch(
       <aside v-if="mixer" class="mixer" aria-label="背景音混音器">
         <header>
           <strong>背景音 · 白噪音</strong
-          ><button @click="silence" :disabled="!activeSounds.length">
+          ><button @click="background(-1)" :disabled="!activeSounds.length">
             全部关闭</button
-          ><button title="关闭背景音面板" @click="mixer = false"><X /></button>
+          ><button title="关闭背景音面板" @click="close"><X /></button>
         </header>
         <label class="master"
           >总音量<input
@@ -433,7 +558,7 @@ watch(
             :key="id"
             :aria-pressed="activeSounds.includes(id)"
             :disabled="activeSounds.length >= 3 && !activeSounds.includes(id)"
-            @click="sound(id)"
+            @click="background(id)"
           >
             <span>{{ activeSounds.includes(id) ? "✓" : "＋" }}</span>{{
               sounds[id]
@@ -462,38 +587,49 @@ watch(
                 )
               "
           /></label>
-          <button :title="'关闭' + sounds[id]" @click="sound(id)"><X /></button>
+          <button :title="'关闭' + sounds[id]" @click="background(id)">
+            <X />
+          </button>
         </div>
       </aside>
-      <div v-if="!mixer && !panel && !queue" class="dock">
-        <div class="entry">
-          <button @click="queue = true" title="播放列表">
-            <ListMusic />音乐 · 我的歌单
-          </button>
-          <button class="openMix" title="背景音" @click="mixer = true">
-            <AudioLines />背景音{{
-              activeSounds.length ? " · " + activeSounds.length : " · 白噪音"
+      <div v-if="!menu" class="dock">
+        <div class="now">
+          <strong
+            >{{ theme.name
+            }}<span
+              >{{
+                hasSound
+                  ? playing
+                    ? "音乐播放中"
+                    : "背景音播放中"
+                  : resumePending
+                    ? "点按开始"
+                    : "已暂停"
+              }}{{
+                activeSounds.length
+                  ? " · " + activeSounds.length + " 路背景音"
+                  : ""
+              }}</span
+            ></strong
+          >
+          <button class="primary" @click="startAll">
+            <Pause v-if="hasSound" /><Play v-else />{{
+              hasSound ? "全部暂停" : "开始"
             }}
           </button>
         </div>
         <nav>
-          <button title="上一首" @click="advance(-1)" :disabled="!current">
-            <SkipBack />
+          <button v-for="item in entries" :key="item" @click="open(item)">
+            {{ item }}
           </button>
-          <button
-            class="primary"
-            :title="playing ? '暂停' : '播放'"
-            @click="playDemo()"
-          >
-            <Pause v-if="playing" /><Play v-else />
-          </button>
-          <button title="下一首" @click="advance(1)" :disabled="!current">
-            <SkipForward />
-          </button>
-          <button title="全屏 F" @click="full"><Maximize /></button>
-          <button title="锁定输出 R" @click="lock"><Lock />锁定</button>
         </nav>
-        <small>锁定后按 R 或长按 1.5 秒退出 · 录屏与音轨请在外部开启</small>
+        <div class="fast">
+          <button @click="full" title="全屏 F"><Maximize /></button
+          ><button @click="lock" title="锁定输出 R"><Lock />锁定</button>
+        </div>
+        <small>{{
+          homeMessage || "R 或长按 1.5 秒解锁 · 录屏需外部开启"
+        }}</small>
       </div>
     </div>
   </div>
@@ -864,6 +1000,174 @@ aside header {
   }
 }
 @media (max-height: 500px) {
+  .dock small {
+    display: none;
+  }
+}
+
+.controls aside {
+  width: min(420px, 100%);
+}
+aside a {
+  color: #ffdab1;
+}
+aside pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  font: 12px/1.6 system-ui;
+}
+summary {
+  cursor: pointer;
+  padding: 12px 0;
+  min-height: 44px;
+}
+.dock {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+  align-items: center;
+}
+.dock small {
+  flex-basis: 100%;
+  max-width: fit-content;
+}
+.dock nav,
+.now,
+.fast {
+  border-radius: 24px;
+  border: 1px solid #ffffff21;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: center;
+  background: #121820df;
+  padding: 8px;
+}
+.now strong,
+.preset strong {
+  font-weight: 500;
+  letter-spacing: 0.06em;
+}
+.now strong span,
+.preset small {
+  display: block;
+  font-size: 11px;
+  color: #f4dfc9;
+  letter-spacing: 0;
+  margin-top: 3px;
+  background: none;
+  padding: 0;
+  text-align: left;
+}
+.now strong {
+  padding: 0 10px;
+}
+.dock nav button,
+.dock nav button:last-child {
+  padding: 0 12px;
+  border-radius: 14px;
+}
+.fast {
+  position: fixed;
+  right: max(12px, env(safe-area-inset-right));
+  top: max(12px, env(safe-area-inset-top));
+}
+.controls aside .theme-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+.preset {
+  padding: 10px;
+  border-radius: 16px;
+  background: linear-gradient(120deg, #96554c, #372d46);
+  gap: 8px;
+}
+.preset strong {
+  margin-right: auto;
+}
+.preset button {
+  padding: 0 8px;
+  background: #10152266;
+}
+.preset.forest {
+  background: linear-gradient(135deg, #385d61, #182b37);
+}
+.preset.study {
+  background: linear-gradient(135deg, #3f526c, #362333);
+}
+.preset.night {
+  background: linear-gradient(125deg, #43356c, #11192c);
+}
+.preset.sea {
+  background: linear-gradient(150deg, #91594c, #25415f);
+}
+.preset.cafe {
+  background: linear-gradient(135deg, #995c32, #442626);
+}
+.preset.vinyl {
+  background: linear-gradient(135deg, #62564c, #211b1c);
+}
+.preset.selected {
+  outline: 1px solid #ffd4aa;
+}
+.controls .song {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px 8px;
+}
+.song button:first-child {
+  justify-content: space-between;
+  text-align: left;
+}
+.song button:last-child {
+  grid-column: 2;
+  grid-row: 1/3;
+}
+.song span {
+  font-size: 11px;
+}
+.readout {
+  font: 40px Georgia;
+}
+.readout span {
+  font: 13px system-ui;
+}
+@media (max-width: 920px) {
+  .dock {
+    flex-direction: column;
+    gap: 8px;
+  }
+  .dock nav {
+    padding: 6px;
+  }
+  .dock nav button,
+  .dock nav button:last-child {
+    padding: 0 8px;
+  }
+}
+@media (max-width: 450px) {
+  .preset {
+    padding: 8px;
+  }
+  .preset button {
+    font-size: 12px;
+  }
+  .preset small {
+    max-width: 108px;
+  }
+  .dock nav button,
+  .dock nav button:last-child {
+    padding: 0 6px;
+    font-size: 13px;
+  }
+}
+@media (max-height: 450px) {
+  .dock {
+    flex-direction: row;
+  }
   .dock small {
     display: none;
   }
