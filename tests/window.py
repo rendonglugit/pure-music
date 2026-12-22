@@ -26,17 +26,25 @@ for freq in (330,660):
     sp.run(ff('-f','lavfi','-i',f'sine=frequency={freq}:duration=12:sample_rate=48000',f'{freq}.wav'),check=True)
 movie='capture/session.mp4'
 with sync_playwright() as api:
-    b=api.chromium.launch(executable_path=shutil.which('google-chrome'),headless=False,
+    profile=Path('capture-profile').resolve()
+    (profile/'Default').mkdir(parents=True,exist_ok=True)
+    (profile/'Default'/'Preferences').write_text(json.dumps({'translate':{'enabled':False},'intl':{'accept_languages':'zh-CN,zh,en'}}))
+    b=api.chromium.launch_persistent_context(str(profile),viewport={'width':1920,'height':1080},locale='zh-CN',executable_path=shutil.which('google-chrome'),headless=False,
         ignore_default_args=['--mute-audio'],args=['--disable-features=Translate,TranslateUI','--lang=zh-CN','--window-position=0,0','--window-size=1980,1260'])
-    p=b.new_page(locale='zh-CN',viewport={'width':1920,'height':1080})
+    p=b.pages[0]
     p.goto('https://rendonglugit.github.io/pure-music/')
     assert 'index-C8Tt9BpF.js' in p.content()
     p.bring_to_front()
+    # Dismiss any browser-level translation bubble before starting capture.
+    p.wait_for_timeout(1800)
+    sp.run(['xdotool','key','Escape'],check=True)
     p.get_by_text('雨声',exact=True).click()
     p.locator('input[type=file]').first.set_input_files(['330.wav','660.wav'])
     expect(p.get_by_title('暂停',exact=True)).to_be_visible()
     p.get_by_title('锁定输出 R').click()
     p.wait_for_timeout(1100)
+    sp.run(["xdotool","key","Escape"],check=True)
+    p.wait_for_timeout(500)
     p.screenshot(path='capture/reference.png')
     grab('screen.png')
     error,left,top=locate()
