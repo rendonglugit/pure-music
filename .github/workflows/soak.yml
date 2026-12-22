@@ -1,0 +1,31 @@
+name: Production four-hour soak
+on:
+  workflow_dispatch:
+  push:
+    branches: [qa/soak-5ff7107]
+    paths: [tests/soak.py, .github/workflows/soak.yml]
+permissions:
+  contents: read
+jobs:
+  soak:
+    runs-on: ubuntu-latest
+    timeout-minutes: 275
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y xvfb xauth pulseaudio
+          python -m pip install playwright
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=studio
+          pactl set-default-sink studio
+          export CHROMIUM=$(which google-chrome)
+          xvfb-run -a -s "-screen 0 2048x1240x24" python -u tests/soak.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: production-soak
+          path: soak/
+          retention-days: 14
