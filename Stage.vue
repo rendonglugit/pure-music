@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { ref } from "vue";
+import Landscape from "./Landscape.vue";
+import { view as v, prefs, digits, date, remaining, end } from "./studio";
 defineProps<{
   vertical: boolean;
   playing: boolean;
@@ -16,12 +18,53 @@ const canvas = ref<HTMLCanvasElement>();
 defineExpose({ canvas });
 </script>
 <template>
-  <main :class="{ vertical }">
+  <main
+    :class="{
+      vertical,
+      still: prefs.scene === 1,
+      lake: prefs.scene === 2,
+      quiet: !v.motion,
+      plain: !v.art,
+      withDisc: v.disc,
+    }"
+    :style="{ '--accent': v.hue }"
+  >
     <div
-      class="photo"
-      :style="{ backgroundImage: bg ? 'url(' + bg + ')' : 'none' }"
+      class="backdrop"
+      :style="{
+        filter: 'brightness(' + v.light + '%) blur(' + v.blur + 'px)',
+        transform: v.blur ? 'scale(1.15)' : 'none',
+      }"
+    >
+      <Landscape
+        v-if="v.art && prefs.scene && !bg"
+        :scene="prefs.scene"
+        :vertical="vertical"
+      />
+      <div
+        v-if="v.art && bg"
+        class="photo"
+        :style="{ backgroundImage: 'url(' + bg + ')' }"
+      ></div>
+      <div v-if="!prefs.scene && v.art && !bg" class="warm"></div>
+    </div>
+    <div
+      v-if="v.art && bg && (v.song || v.clock || v.progress)"
+      class="shade"
     ></div>
-    <div class="disc">
+    <div class="birds" v-if="v.art && v.detail && prefs.scene && !bg">
+      <svg
+        viewBox="0 0 160 70"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+      >
+        <path
+          d="M0 18 Q14 12 24 24 Q31 10 48 9 M70 44 Q80 44 87 51 Q92 40 107 39 M115 8 Q125 7 132 14 Q138 5 150 3"
+        />
+      </svg>
+    </div>
+    <div v-show="v.disc" class="disc">
       <div class="spin" :class="{ playing }">
         <div
           class="label"
@@ -29,18 +72,36 @@ defineExpose({ canvas });
         ></div>
       </div>
     </div>
+    <div class="clock" v-if="v.clock">
+      <time>{{ digits }}</time>
+      <div v-if="v.detail">
+        {{
+          remaining === null
+            ? date
+            : remaining === 0
+              ? "专注完成"
+              : end
+                ? "专 注 中"
+                : "已暂停"
+        }}
+      </div>
+    </div>
     <section>
-      <div class="caption"><i></i> STEREO &nbsp; / &nbsp; 33 ⅓ RPM</div>
-      <h1 :key="title">{{ title }}</h1>
-      <div class="artist">{{ artist }}</div>
+      <div class="caption" v-if="v.detail && !prefs.scene">
+        <i></i>STEREO　/　33 ⅓ RPM
+      </div>
+      <h1 v-if="v.song" :key="title">{{ title }}</h1>
+      <div v-if="v.song" class="artist">{{ artist }}</div>
       <canvas
         ref="canvas"
         :style="{ visibility: wave ? 'visible' : 'hidden' }"
         width="1200"
         height="140"
       ></canvas>
-      <div class="line"><div :style="{ width: progress + '%' }"></div></div>
-      <footer>
+      <div v-if="v.progress" class="line">
+        <div :style="{ width: progress + '%' }"></div>
+      </div>
+      <footer v-if="v.progress">
         <span>{{ time }}</span>{{ total }}
       </footer>
     </section>
@@ -60,9 +121,7 @@ main {
   aspect-ratio: 16/9;
   overflow: hidden;
   color: var(--ink);
-  background:
-    radial-gradient(ellipse at 6% 115%, #bb7657, transparent 54%),
-    linear-gradient(124deg, #e1c2a3, #f8efdf 44%, var(--paper) 80%, #d7b9a2);
+  background: var(--paper);
 }
 main.vertical {
   width: min(100vw, 56.25dvh);
@@ -245,7 +304,7 @@ footer {
 .vertical footer {
   font-size: 2cqw;
 }
-.vertical canvas {
+.vertical section canvas {
   height: 7cqw;
   margin-top: 4cqw;
 }
@@ -254,5 +313,208 @@ footer {
     animation: none !important;
     transition: none !important;
   }
+}
+
+.backdrop,
+.warm,
+.shade,
+canvas.land {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+}
+.warm {
+  background:
+    radial-gradient(ellipse at 6% 115%, #bb7657, transparent 54%),
+    linear-gradient(124deg, #e1c2a3, #f8efdf 44%, var(--paper) 80%, #d7b9a2);
+}
+main .photo {
+  opacity: 1;
+}
+main .photo:after {
+  display: none;
+}
+.shade {
+  background: linear-gradient(90deg, #fffaee44, #fffaeed9);
+}
+.lake .shade {
+  background: linear-gradient(#06192755, #07132baa);
+}
+.still .shade {
+  background: #edfbff99;
+}
+main.still {
+  background: #ccdee1;
+  --ink: #1d3b48;
+  --muted: #2c4e5c;
+}
+main.lake {
+  background: #162138;
+  --ink: #fff9eb;
+  --muted: #fff5df;
+}
+.lake section,
+.lake .clock {
+  text-shadow: 0 2px 12px #131128;
+}
+main .line {
+  background: color-mix(in srgb, currentColor 30%, transparent);
+}
+section canvas {
+}
+section canvas {
+  background: none;
+}
+.lake section {
+  left: 8%;
+  top: 74%;
+  width: 32%;
+}
+.lake h1,
+.still h1 {
+  font-size: 2.15cqw;
+  margin: 0 0 0.35em;
+  letter-spacing: 0.045em;
+}
+.lake section canvas,
+.still section canvas {
+  height: 2.3cqw;
+  margin: 1.2cqw 0;
+}
+.clock,
+.birds {
+  position: absolute;
+  left: 50%;
+  top: 41%;
+  transform: translate(-50%, -50%);
+  text-align: center;
+  white-space: nowrap;
+  color: var(--ink);
+  font: 1.18cqw system-ui;
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+}
+time {
+  display: block;
+  font:
+    300 11cqw/1.2 "Helvetica Neue",
+    Arial,
+    sans-serif;
+  letter-spacing: -0.05em;
+  font-variant-numeric: tabular-nums;
+  margin-bottom: 0.1em;
+}
+.birds {
+  width: 7%;
+  left: 30%;
+  top: 34%;
+  opacity: 0.7;
+}
+.birds svg {
+  width: 100%;
+  height: auto;
+}
+main:not(.quiet) .birds {
+  animation: glide 24s ease-in-out infinite alternate;
+}
+@keyframes glide {
+  to {
+    translate: 4cqw -1cqw;
+  }
+}
+.still section {
+  left: 32%;
+  top: 70%;
+  text-align: center;
+}
+.still h1 {
+  font-size: 1.75cqw;
+}
+.still .artist {
+  font-size: 1.1cqw;
+}
+main:not(.still) .clock,
+.still.withDisc .clock {
+  top: 17%;
+  left: 71%;
+  font-size: 0.86cqw;
+}
+main:not(.still) time,
+.still.withDisc time {
+  font-size: 4.7cqw;
+}
+main.withDisc section {
+  left: 53%;
+  width: 36%;
+  top: 50%;
+  text-align: left;
+}
+main.vertical section {
+  left: 8%;
+  width: 76%;
+  top: 60%;
+  transform: none;
+}
+main.vertical.withDisc section {
+  top: 55%;
+}
+main.vertical h1 {
+  font-size: 4.9cqw;
+}
+.vertical .artist {
+  font-size: 2.8cqw;
+}
+main.vertical .clock {
+  font-size: 2.45cqw;
+  top: 32%;
+  left: 46%;
+}
+.vertical .clock time {
+  font-size: 18cqw;
+}
+main.vertical.withDisc .clock {
+  top: 8%;
+  font-size: 1.8cqw;
+}
+main.vertical.withDisc time {
+  font-size: 7cqw;
+}
+main.vertical canvas:not(.land) {
+  height: 6cqw;
+  margin: 2cqw 0;
+}
+main.vertical .birds {
+  width: 13%;
+  top: 20%;
+}
+.quiet * {
+  animation: none !important;
+}
+.lake:not(.withDisc) section {
+  background: radial-gradient(ellipse, #16213866, transparent 72%);
+}
+.lake:not(.withDisc) section {
+  background: none;
+}
+.lake:not(.withDisc) section:has(h1)::before {
+  content: "";
+  position: absolute;
+  inset: -3cqw;
+  z-index: -1;
+  background: radial-gradient(ellipse at 30% 50%, #10192a99, transparent 70%);
+}
+main.vertical .clock {
+  font-size: 2.2cqw;
+}
+main.vertical.withDisc .clock {
+  top: 7%;
+}
+main.vertical.withDisc time {
+  font-size: 6cqw;
+}
+main .clock div {
+  color: color-mix(in srgb, var(--ink) 70%, var(--accent));
 }
 </style>

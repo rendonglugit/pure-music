@@ -1,6 +1,41 @@
 import { computed, ref } from "vue";
 import { parseBlob } from "music-metadata";
+import { landscapeAudio } from "./nature";
+export const mode = ref(0),
+  nature = ref(-1),
+  level = ref(0.36);
+let stream: AudioBufferSourceNode | undefined, ambient: GainNode | undefined;
+export function setLevel(value: number) {
+  level.value = value;
+  ambient?.gain.setTargetAtTime(value, context.currentTime, 0.04);
+}
+export function sound(kind: number) {
+  start();
+  if (stream && ambient) {
+    ambient.gain.setTargetAtTime(0, context.currentTime, 0.04);
+    stream.stop(context.currentTime + 0.24);
+    stream = undefined;
+    ambient = undefined;
+  }
+  if (nature.value === kind || kind < 0) {
+    nature.value = -1;
+    return;
+  }
+  const source = context.createBufferSource(),
+    mix = context.createGain();
+  source.buffer = landscapeAudio(context, kind);
+  source.loop = true;
+  source.connect(mix).connect(analyser);
+  mix.gain.value = 0;
+  mix.gain.setTargetAtTime(level.value, context.currentTime, 0.12);
+  source.start();
+  nature.value = kind;
+  stream = source;
+  ambient = mix;
+}
 type Track = {
+  sample?: boolean;
+  artistEdited?: boolean;
   file: File;
   title: string;
   artist: string;
@@ -15,8 +50,7 @@ export const list = ref<Track[]>([]),
   position = ref(0),
   duration = ref(0),
   volume = ref(0.75),
-  error = ref(""),
-  repeat = ref(false);
+  error = ref("");
 let context: AudioContext, analyser: AnalyserNode, master: GainNode;
 const decks = [new Audio(), new Audio()];
 let active = 0,
@@ -34,8 +68,8 @@ function start() {
     analyser.fftSize = 4096;
     master = context.createGain();
     master.gain.value = volume.value;
-    analyser.connect(master).connect(context.destination);
-    decks.forEach((a) => context.createMediaElementSource(a).connect(analyser));
+    master.connect(analyser).connect(context.destination);
+    decks.forEach((a) => context.createMediaElementSource(a).connect(master));
   }
   void context.resume();
 }
@@ -47,7 +81,7 @@ export function seek(t: number) {
   if (duration.value)
     decks[active].currentTime = Math.max(0, Math.min(duration.value, t));
 }
-export function add(files: File[]) {
+export function add(files: File[], sample = false) {
   if (!files.length) return;
   const first = !list.value.length,
     offset = list.value.length;
@@ -55,7 +89,8 @@ export function add(files: File[]) {
     list.value.push({
       file,
       title: file.name.replace(/\.[^.]+$/, "") || file.name,
-      artist: "本地音乐",
+      sample,
+      artist: sample ? "Dusk Passage" : "本地音乐",
     });
   if (first) select(0);
   else prepare(decks[1 - active], list.value[index.value + 1]);
@@ -65,7 +100,7 @@ export function add(files: File[]) {
         const { common } = await parseBlob(t.file, { duration: false });
         if (!list.value.includes(t)) return;
         if (common.title?.trim() && !t.edited) t.title = common.title;
-        if (common.artist) t.artist = common.artist;
+        if (!t.artistEdited && common.artist) t.artist = common.artist;
         const pic = common.picture?.[0];
         if (pic && /^image\/(jpeg|png|webp)$/i.test(pic.format))
           t.cover = URL.createObjectURL(
@@ -129,14 +164,38 @@ export function select(i: number) {
   };
   a.onpause = () => (playing.value = false);
   a.onended = () => advance(1, true);
+  a.onerror = () => {
+    if (
+      active >= 0 &&
+      decks[active] === a &&
+      a.error &&
+      playing.value &&
+      !t.bad
+    ) {
+      t.bad = true;
+      error.value = "解码中断 · " + t.title;
+      playing.value = false;
+      advance(1, true);
+    }
+  };
   prepare(old, list.value[i + 1]);
   void play();
 }
 export function advance(dir: number, auto = false) {
   const n = list.value.length;
+  if (!n) return;
+  if (auto && mode.value === 2 && !current.value?.bad)
+    return select(index.value);
+  if (mode.value === 3) {
+    const candidates = list.value
+      .map((t, i) => (t.bad || i === index.value ? -1 : i))
+      .filter((i) => i >= 0);
+    if (candidates.length)
+      return select(candidates[Math.floor(Math.random() * candidates.length)]);
+  }
   for (let k = 1; k <= n; k++) {
     const i = index.value + k * dir;
-    if (auto && !repeat.value && i >= n) break;
+    if (auto && mode.value === 0 && i >= n) break;
     const j = (i + n) % n;
     if (!list.value[j].bad) return select(j);
   }
@@ -154,18 +213,27 @@ export function clear() {
   playing.value = false;
   error.value = "";
 }
-export function draw(canvas: HTMLCanvasElement) {
+export function draw(canvas: HTMLCanvasElement, color: () => string) {
   const ctx = canvas.getContext("2d")!,
     bins = new Uint8Array(2048);
   let last = 0;
   function frame(now: number) {
+    if (
+      !analyser ||
+      canvas.style.visibility === "hidden" ||
+      (!playing.value && nature.value < 0)
+    ) {
+      ctx.clearRect(0, 0, 1200, 140);
+      window.setTimeout(() => requestAnimationFrame(frame), 150);
+      return;
+    }
     requestAnimationFrame(frame);
     if (now - last < 33 || !analyser || canvas.style.visibility === "hidden")
       return;
     last = now;
     analyser.getByteFrequencyData(bins);
     ctx.clearRect(0, 0, 1200, 140);
-    ctx.fillStyle = "#855039";
+    ctx.fillStyle = color();
     let left = 2;
     for (let i = 0; i < 100; i++) {
       const end = Math.max(
@@ -179,4 +247,32 @@ export function draw(canvas: HTMLCanvasElement) {
     }
   }
   requestAnimationFrame(frame);
+}
+
+// Keep the active deck intact when editing other rows.
+export function editQueue(i: number, move: boolean) {
+  const track = list.value[i];
+  if (!track) return;
+  if (move) {
+    if (!i) return;
+    const activeTrack = current.value;
+    list.value.splice(i, 1);
+    list.value.splice(i - 1, 0, track);
+    index.value = list.value.indexOf(activeTrack);
+  } else {
+    if (list.value.length === 1) return clear();
+    if (track.cover) URL.revokeObjectURL(track.cover);
+    list.value.splice(i, 1);
+    if (i === index.value) {
+      const resume = !decks[active].paused;
+      select(Math.min(i, list.value.length - 1));
+      if (!resume) {
+        version++;
+        decks[active].pause();
+      }
+      return;
+    }
+    if (i < index.value) index.value--;
+  }
+  prepare(decks[1 - active], list.value[index.value + 1]);
 }

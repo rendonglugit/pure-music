@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, computed } from "vue";
+import { ref, onMounted, computed, toRef, watch } from "vue";
 import {
   Play,
   Pause,
@@ -32,15 +32,32 @@ import {
   current,
   index,
   error,
-  repeat,
 } from "./player";
 import Stage from "./Stage.vue";
-const vertical = ref(innerWidth < innerHeight),
+import {
+  names,
+  prefs,
+  view as v,
+  labels,
+  focus,
+  wall,
+  end,
+  remaining,
+} from "./studio";
+import { demo } from "./demo";
+import { editQueue, mode, nature, sound, level, setLevel } from "./player";
+const panel = ref(false),
+  photos = ref(["", "", ""]),
+  bg = computed(() => photos.value[prefs.scene]);
+const resetPhoto = () => {
+  photoToken++;
+  URL.revokeObjectURL(bg.value);
+  photos.value[prefs.scene] = "";
+};
+const vertical = toRef(prefs, "vertical"),
   locked = ref(false),
   hidden = ref(false),
-  queue = ref(false),
-  wave = ref(true),
-  bg = ref("");
+  queue = ref(false);
 const stage = ref(),
   music = ref<HTMLInputElement>(),
   photo = ref<HTMLInputElement>();
@@ -59,7 +76,8 @@ function wake() {
   idle = window.setTimeout(() => {
     if (
       !queue.value &&
-      current.value &&
+      (current.value || prefs.scene === 1 || nature.value >= 0) &&
+      !panel.value &&
       !error.value &&
       !document.querySelector(":focus-visible,nav:hover")
     )
@@ -69,6 +87,7 @@ function wake() {
 function lock() {
   locked.value = !locked.value;
   queue.value = false;
+  panel.value = false;
   (document.activeElement as HTMLElement)?.blur();
   clearTimeout(idle);
   clearTimeout(hold);
@@ -85,7 +104,8 @@ function full() {
   ).catch(() => (error.value = "全屏不可用"));
 }
 async function image(file: File) {
-  const token = ++photoToken,
+  const target = prefs.scene,
+    token = ++photoToken,
     url = URL.createObjectURL(file),
     img = new Image();
   img.src = url;
@@ -95,8 +115,8 @@ async function image(file: File) {
       URL.revokeObjectURL(url);
       return;
     }
-    URL.revokeObjectURL(bg.value);
-    bg.value = url;
+    URL.revokeObjectURL(photos.value[target]);
+    photos.value[target] = url;
   } catch {
     URL.revokeObjectURL(url);
     error.value = "图片无法读取";
@@ -107,7 +127,9 @@ function receive(files: File[]) {
   wake();
   const pic = files.find((f) => f.type.startsWith("image/"));
   if (pic) void image(pic);
-  add(files.filter((f) => !f.type.startsWith("image/")));
+  const audio = files.filter((f) => !f.type.startsWith("image/"));
+  if (audio.length && list.value.length === 1 && current.value?.sample) clear();
+  add(audio);
 }
 function input(e: Event) {
   const el = e.target as HTMLInputElement;
@@ -139,20 +161,50 @@ window.onkeydown = (e) => {
   wake();
   if (k === "h") {
     queue.value = false;
+    panel.value = false;
     hidden.value = true;
   }
   if (k === "f") full();
-  if (k === "escape") queue.value = false;
+  if (k === "escape") {
+    queue.value = false;
+    panel.value = false;
+  }
   if (k === " " && !(e.target instanceof HTMLButtonElement)) {
     e.preventDefault();
-    toggle();
+    playDemo();
   }
   if (k === "arrowright" || k === "arrowleft")
     seek(position.value + (k === "arrowright" ? 5 : -5));
   if (k === "arrowup" || k === "arrowdown")
     loud(volume.value + (k === "arrowup" ? 0.05 : -0.05));
 };
-onMounted(() => draw(stage.value.canvas));
+function playDemo() {
+  if (!current.value) add([demo()], true);
+  else toggle();
+}
+function backgroundOnly() {
+  for (const k of [
+    "disc",
+    "song",
+    "wave",
+    "clock",
+    "progress",
+    "detail",
+  ] as const)
+    v.value[k] = false;
+  v.value.art = true;
+}
+onMounted(() => {
+  draw(stage.value.canvas, () => v.value.hue);
+  wake();
+});
+watch(
+  () => prefs.scene,
+  () => {
+    photoToken++;
+    wake();
+  },
+);
 </script>
 <template>
   <div
@@ -164,14 +216,22 @@ onMounted(() => draw(stage.value.canvas));
       ref="stage"
       :vertical="vertical"
       :playing="playing"
-      :title="current?.title || 'Pure Music'"
-      :artist="current?.artist || '暖暮  ·  Vinyl'"
+      :title="
+        current?.title ||
+        ['檐下听雨', '潮汐之间', '林间清溪'][nature] ||
+        '暮色航线'
+      "
+      :artist="
+        current?.artist ||
+        ['Rainfall', 'Ocean Swell', 'Forest Stream'][nature] ||
+        'Dusk Passage'
+      "
       :cover="current?.cover"
       :bg="bg"
       :progress="percent"
       :time="fmt(position)"
       :total="fmt(duration)"
-      :wave="wave"
+      :wave="v.wave"
     />
     <div v-if="!locked" class="controls" :class="{ hidden }" @focusin="wake">
       <input
@@ -183,6 +243,73 @@ onMounted(() => draw(stage.value.canvas));
         @change="input"
       />
       <input hidden type="file" ref="photo" accept="image/*" @change="input" />
+      <div class="switcher">
+        <button
+          v-for="(name, i) in names"
+          :key="name"
+          :aria-pressed="prefs.scene === i"
+          @click="prefs.scene = i"
+        >
+          {{ ["黑胶", "静谧", "远景"][i] }} <span>{{ name }}</span>
+        </button>
+        <button
+          title="画面与计时"
+          @click="
+            queue = false;
+            panel = !panel;
+          "
+        >
+          调画面 · 计时
+        </button>
+      </div>
+      <aside class="settings" v-if="panel">
+        <header>
+          构图 · {{ names[prefs.scene]
+          }}<button @click="backgroundOnly">纯背景</button
+          ><button title="关闭设置" @click="panel = false"><X /></button>
+        </header>
+        <div class="layers">
+          <button
+            v-for="(label, k) in labels"
+            :key="k"
+            :aria-pressed="v[k]"
+            @click="v[k] = !v[k]"
+          >
+            {{ label }}
+          </button>
+        </div>
+        <div>
+          明暗<input
+            aria-label="明暗"
+            type="range"
+            min="30"
+            max="130"
+            v-model.number="v.light"
+          />模糊<input
+            aria-label="模糊"
+            type="range"
+            min="0"
+            max="25"
+            v-model.number="v.blur"
+          /><input aria-label="主题色" type="color" v-model="v.hue" />
+        </div>
+        <div>
+          <button @click="photo?.click()">导入图片</button
+          ><button v-if="bg" @click="resetPhoto">恢复插画</button
+          ><button @click="wall">实时时钟</button>
+        </div>
+        <div>
+          <input
+            aria-label="专注分钟"
+            type="number"
+            min="1"
+            max="180"
+            v-model.number="prefs.minutes"
+          />分钟<button @click="focus()">
+            {{ end ? "暂停计时" : remaining ? "继续计时" : "开始专注" }}</button
+          ><button @click="focus(true)">重新开始</button>
+        </div>
+      </aside>
       <aside v-if="queue">
         <header>
           播放列表 · {{ list.length
@@ -206,15 +333,45 @@ onMounted(() => draw(stage.value.canvas));
             aria-label="修改曲名"
             v-model="t.title"
             @input="t.edited = true"
+          /><input
+            aria-label="修改作者"
+            v-model="t.artist"
+            @input="t.artistEdited = true"
           />
+          <button title="上移" :disabled="!i" @click="editQueue(i, true)">
+            ↑</button
+          ><button title="移除" @click="editQueue(i, false)">×</button>
         </div>
       </aside>
       <div v-if="error" role="alert">
         {{ error }}<button @click="error = ''"><X /></button>
       </div>
-      <button v-if="!current" class="invite" @click="music?.click()">
-        ＋　选择或拖入本地音乐
-      </button>
+      <div class="sounds" v-if="!panel && !queue">
+        <button
+          v-for="(name, i) in ['雨声', '海浪', '溪流']"
+          :key="i"
+          :aria-pressed="nature === i"
+          @click="sound(i)"
+        >
+          {{ nature === i ? "Ⅱ " : "" }}{{ name }}
+        </button>
+        <label v-if="nature >= 0"
+          ><Volume2 /><input
+            aria-label="自然音量"
+            type="range"
+            min="0"
+            max="1"
+            step=".01"
+            :value="level"
+            @input="
+              setLevel(Number(($event.target as HTMLInputElement).value))
+            "
+        /></label>
+      </div>
+      <div class="invite" v-if="!current && nature < 0 && !panel && !queue">
+        <button @click="playDemo">▷　试听原创示例</button
+        ><button @click="music?.click()">＋ 导入本地音乐</button>
+      </div>
       <nav>
         <input
           class="seek"
@@ -232,21 +389,27 @@ onMounted(() => draw(stage.value.canvas));
           "
         />
         <button title="添加音乐" @click="music?.click()"><FolderPlus /></button>
-        <button title="播放列表" :class="{ on: queue }" @click="queue = !queue">
+        <button
+          title="播放列表"
+          :class="{ on: queue }"
+          @click="
+            panel = false;
+            queue = !queue;
+          "
+        >
           <ListMusic />
         </button>
-        <button
-          title="列表循环"
-          :class="{ on: repeat }"
-          @click="repeat = !repeat"
+        <button title="播放顺序" @click="mode = (mode + 1) % 4">
+          {{ ["顺序", "循环", "单曲", "随机"][mode] }}</button><button
+          title="上一首"
+          @click="advance(-1)"
         >
-          <Repeat2 />
+          <SkipBack />
         </button>
-        <button title="上一首" @click="advance(-1)"><SkipBack /></button>
         <button
           class="primary"
           :title="playing ? '暂停' : '播放'"
-          @click="current ? toggle() : music?.click()"
+          @click="playDemo()"
         >
           <Pause v-if="playing" /><Play v-else />
         </button>
@@ -262,7 +425,7 @@ onMounted(() => draw(stage.value.canvas));
             @input="loud(Number(($event.target as HTMLInputElement).value))"
         /></label>
         <button title="背景图片" @click="photo?.click()"><Picture /></button>
-        <button title="频谱" :class="{ on: wave }" @click="wave = !wave">
+        <button title="频谱" :class="{ on: v.wave }" @click="v.wave = !v.wave">
           <AudioLines />
         </button>
         <button title="比例" @click="vertical = !vertical">
@@ -430,6 +593,133 @@ small {
   }
   input[type="range"]:not(.seek) {
     width: 54px;
+  }
+}
+
+.switcher {
+  position: fixed;
+  top: 2.5dvh;
+  display: flex;
+  align-items: center;
+  border-radius: 36px;
+  padding: 4px;
+  background: #161a23c9;
+  backdrop-filter: blur(16px);
+}
+.switcher button {
+  padding: 0 16px;
+}
+button[aria-pressed="true"] {
+  background: #fff0d9;
+  color: #292522;
+}
+.switcher span {
+  opacity: 0.75;
+  font: italic 15px Georgia;
+}
+.invite {
+  padding: 0 12px;
+}
+.invite button {
+  color: #392e27;
+}
+.settings {
+  max-height: calc(100dvh - 260px);
+  background: #181c26f2;
+}
+.settings div {
+  justify-content: space-between;
+}
+aside input {
+  min-width: 0;
+  width: 40%;
+  margin: 2px;
+}
+.layers {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+}
+.layers button {
+  font-size: 12px;
+}
+.settings input[type="color"] {
+  width: 38px;
+  padding: 2px;
+  height: 32px;
+}
+.settings input[type="number"] {
+  width: 45px;
+}
+.settings input[type="range"] {
+  padding: 0;
+  width: 24%;
+}
+button:focus-visible {
+  outline: 3px solid #f59349;
+}
+@media (max-width: 600px) {
+  .switcher button {
+    padding: 0 10px;
+  }
+  .switcher span {
+    display: none;
+  }
+  .controls {
+    gap: 5px;
+  }
+  small {
+    font-size: 10px;
+  }
+}
+@media (max-height: 520px) {
+  .controls {
+    gap: 2px;
+    bottom: 0;
+  }
+  .settings,
+  aside {
+    max-height: 44dvh;
+  }
+  .switcher {
+    top: 0;
+  }
+  .invite {
+    display: none;
+  }
+  small {
+    display: none;
+  }
+}
+
+.sounds {
+  position: fixed;
+  top: 2.5dvh;
+  right: 2vw;
+  display: flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 32px;
+  background: #151923b8;
+}
+.sounds label {
+  margin: 0 5px;
+}
+@media (max-width: 1080px) {
+  .sounds {
+    top: calc(2.5dvh + 56px);
+    right: auto;
+  }
+}
+@media (max-height: 510px) {
+  .sounds {
+    top: 0;
+    right: 0;
+  }
+  .switcher {
+    left: 0;
+  }
+  .sounds label {
+    display: none;
   }
 }
 </style>
