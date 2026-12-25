@@ -9,7 +9,8 @@ import {
   playing,
   current,
   outputVolume,
-  peakDb,
+  mixReading,
+  setOutput,
 } from "./player";
 import { sounds } from "./nature";
 import {
@@ -34,13 +35,16 @@ const emit = defineEmits<{
 }>();
 const importing = ref<HTMLInputElement>();
 const db = ref(-Infinity),
+  rmsDb = ref(-Infinity),
   actual = ref(""),
   outputLabel = computed(() =>
     prefs.vertical ? "1080 × 1920" : "1920 × 1080",
   );
 let refresh = 0;
 function readout() {
-  db.value = peakDb();
+  const reading = mixReading();
+  db.value = reading.peak;
+  rmsDb.value = reading.rms;
   const el =
     output.value?.querySelector("main") || document.querySelector("main");
   if (el) {
@@ -135,7 +139,27 @@ async function copy() {
       }}</strong>
     </div>
     <p>
-      全局音量 {{ Math.round(outputVolume * 100) }}%
+      短时 RMS
+      {{
+        Number.isFinite(rmsDb) && rmsDb >= -60
+          ? rmsDb.toFixed(1) + " dBFS"
+          : "未检测到声音"
+      }}
+      · 仅用于相对能量参考，并非 LUFS 或真峰值。
+    </p>
+    <label
+      >总音量<input
+        type="range"
+        aria-label="录制总音量"
+        min="0"
+        max="1"
+        step=".01"
+        :value="outputVolume"
+        @input="setOutput(Number(($event.target as HTMLInputElement).value))"
+      />
+      {{ Math.round(outputVolume * 100) }}%</label
+    >
+    <p>
       <span v-if="db < -60"> · 若要录音，请先开始播放并确认外录软件音轨。</span>
     </p>
     <p>
@@ -145,6 +169,10 @@ async function copy() {
       {{ activeSounds.map((i) => sounds[i]).join(" / ") || "关闭" }}　{{
         Math.round(level * 100)
       }}%
+    </p>
+    <p>
+      专注模式支持 25 / 50 / 60 / 120
+      分钟和有限番茄循环；在开始外录前设定即可。纯净输出仍只提供实时画面及控制页音轨。
     </p>
     <p>
       外部软件捕获画面，关闭采集光标。声音来自控制页，请采集控制页或系统音轨。锁定和倒计时不会启动录屏。

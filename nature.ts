@@ -29,8 +29,11 @@ export function upgradeLevels(values: unknown, defaults: number[]) {
     ? [...values, ...defaults.slice(originalSoundCount).map(() => 0.78)]
     : values;
 }
-export function landscapeAudio(
-  ctx: AudioContext,
+export type LandscapePCM = {
+  rate: number;
+  channels: [Float32Array<ArrayBuffer>, Float32Array<ArrayBuffer>];
+};
+export function renderLandscape(
   id: number,
   variation = Math.floor(Math.random() * 2000000),
 ) {
@@ -40,9 +43,17 @@ export function landscapeAudio(
     length = [31, 43, 33, 39, 43, 47, 31, 21, 17, 19, 23, 37, 47, 43, 31][id];
   const frames = rate * length,
     overlap = rate / 2;
-  const buffer = ctx.createBuffer(2, frames, rate);
+  const channels: LandscapePCM["channels"] = [
+    new Float32Array(frames),
+    new Float32Array(frames),
+  ];
   let seed = 981 + id + (Math.abs(Math.floor(variation)) % 2000000);
   const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  // Shared macro motion gives both ears a coherent landscape; different variants
+  // change the slow envelope as well as the individual noise and transients.
+  const shift = random() * tau,
+    shift2 = random() * tau;
+  const waves = (id === 12 ? 3 : 4) + Math.floor(random() * 3);
   for (let ear = 0; ear < 2; ear++) {
     const a = new Float32Array(frames + overlap);
     let bass = 0,
@@ -67,11 +78,13 @@ export function landscapeAudio(
             (0.52 * bass +
               (id === 11 ? 0.08 : 0.19) * mid +
               (id === 11 ? 0.022 : 0.07) * high) *
-            (0.86 + 0.09 * Math.cos(x * 3) + 0.05 * Math.sin(x * 13));
+            (0.9 +
+              0.065 * Math.cos(x * 2 + shift) +
+              0.035 * Math.sin(x * 7 + shift2));
           break;
         case 1: {
           const wave =
-            x * (id === 12 ? 3 : 5) + 0.75 * Math.sin(x * 3) + ear * 0.13;
+            x * waves + shift + 0.78 * Math.sin(x * 3 + shift2) + ear * 0.07;
           const swell = (0.5 + 0.5 * Math.sin(wave)) ** 2,
             foam = (0.5 + 0.5 * Math.sin(wave - 0.95)) ** 4;
           a[i] =
@@ -86,8 +99,8 @@ export function landscapeAudio(
         case 3: {
           const gust =
             (0.55 +
-              0.4 * Math.sin(3 * x + Math.sin(5 * x)) +
-              0.13 * Math.cos(9 * x)) **
+              0.32 * Math.sin(3 * x + shift + Math.sin(5 * x + shift2)) +
+              0.11 * Math.cos(9 * x + shift2)) **
             2;
           a[i] =
             (bass - slow) * (0.45 + gust) +
@@ -150,9 +163,9 @@ export function landscapeAudio(
     if (kind <= 2 || kind === 5) {
       for (let d = 0; d < length * [56, 11, 26, 0, 0, 69][kind]; d++) {
         const hz =
-          kind === 2 ? 380 + random() ** 2 * 1200 : 850 + random() * 4000;
+          kind === 2 ? 380 + random() ** 2 * 1200 : 650 + random() * 2700;
         const amp =
-          (0.01 + random() ** 4 * 0.085) *
+          (0.009 + random() ** 4 * 0.054) *
           (id === 11 ? 0.26 : id === 12 ? 0.09 : kind === 1 ? 0.25 : 1);
         event(
           random() * length,
@@ -198,7 +211,7 @@ export function landscapeAudio(
       }
     if (kind === 6)
       for (let d = 0; d < 340; d++) {
-        const amp = 0.06 + random() ** 4 * 0.38,
+        const amp = 0.035 + random() ** 4 * 0.24,
           hz = 200 + random() * 1000;
         event(
           random() * length,
@@ -209,23 +222,44 @@ export function landscapeAudio(
             (0.7 * Math.sin(tau * hz * t * (1 - 0.4 * u)) + random() - 0.5),
         );
       }
-    const dest = buffer.getChannelData(ear);
-    let energy = 0;
+    if (kind < 8) {
+      let softened = a[0];
+      for (let i = 0; i < a.length; i++) {
+        softened += 0.58 * (a[i] - softened);
+        a[i] = softened;
+      }
+    }
+    const dest = channels[ear]!;
+    let mean = 0;
     for (let i = 0; i < frames; i++) {
       const gain = (Math.min(1, i / overlap) * Math.PI) / 2;
       dest[i] =
         i < overlap
           ? a[i] * Math.sin(gain) + a[i + frames] * Math.cos(gain)
           : a[i];
+      mean += dest[i];
+    }
+    mean /= frames;
+    let energy = 0;
+    for (let i = 0; i < frames; i++) {
+      dest[i] -= mean;
       energy += dest[i] ** 2;
     }
     const target = [
-      0.082, 0.092, 0.075, 0.08, 0.062, 0.092, 0.087, 0.076, 0.044, 0.061,
-      0.094, 0.062, 0.064, 0.066, 0.067,
+      0.082, 0.085, 0.075, 0.075, 0.06, 0.08, 0.075, 0.072, 0.044, 0.061, 0.087,
+      0.062, 0.064, 0.066, 0.067,
     ][id];
-    const scale = target / Math.sqrt(energy / frames);
+    const scale = target / Math.max(1e-7, Math.sqrt(energy / frames));
     for (let i = 0; i < frames; i++)
-      dest[i] = 0.68 * Math.tanh((dest[i] * scale) / 0.68);
+      dest[i] = 0.52 * Math.tanh((dest[i] * scale) / 0.52);
   }
+  return { rate, channels } satisfies LandscapePCM;
+}
+export function audioBuffer(ctx: AudioContext, pcm: LandscapePCM) {
+  const buffer = ctx.createBuffer(2, pcm.channels[0].length, pcm.rate);
+  for (const i of [0, 1] as const) buffer.copyToChannel(pcm.channels[i], i);
   return buffer;
+}
+export function landscapeAudio(ctx: AudioContext, id: number, seed?: number) {
+  return audioBuffer(ctx, renderLandscape(id, seed));
 }

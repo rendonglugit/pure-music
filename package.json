@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vue-tsc --noEmit && vite build --base=./",
-    "test": "python tests/check.py"
+    "test": "node tests/nature-check.mjs && python tests/check.py"
   },
   "dependencies": {
     "@vitejs/plugin-vue": "^6.1.2",

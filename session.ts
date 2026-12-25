@@ -320,6 +320,61 @@ export function visual(i: number, reset = false) {
   );
   if (!reset && remaining.value !== null) v.clock = true;
 }
+// Curated gentle mixes. Applying is explicit, keeps imported music in the tab,
+// and uses only the procedural background layers.
+export const studyPresets = [
+  {
+    name: "雨夜专注",
+    scene: 1,
+    minutes: 50,
+    mix: [11, 9],
+    gains: [0.8, 0.42],
+    master: 0.4,
+    desc: "窗边细雨 · 粉红噪声",
+  },
+  {
+    name: "湖畔阅读",
+    scene: 0,
+    minutes: 60,
+    mix: [2, 13],
+    gains: [0.72, 0.48],
+    master: 0.4,
+    desc: "溪流 · 山间风声",
+  },
+  {
+    name: "星夜深读",
+    scene: 5,
+    minutes: 120,
+    mix: [4, 10],
+    gains: [0.36, 0.55],
+    master: 0.34,
+    desc: "远处虫鸣 · 棕噪声",
+  },
+];
+export function startStudyPreset(i: number) {
+  const preset = studyPresets[i];
+  if (!preset) return;
+  pauseMusic();
+  silence(true);
+  visual(preset.scene, true);
+  view.value.clock = true;
+  view.value.wave = false;
+  musicWanted.value = false;
+  resumePending.value = false;
+  setLevel(preset.master);
+  preset.mix.forEach((id, n) => {
+    setTrackLevel(id, preset.gains[n]);
+    sound(id);
+  });
+  wanted.value = [...preset.mix];
+  wall();
+  timer.type = 0;
+  timer.stop = false;
+  timer.remind = false;
+  prefs.minutes = preset.minutes;
+  focus(true);
+  homeMessage.value = "";
+}
 export function launch(i: number) {
   visual(i, true);
   const t = theme.value;

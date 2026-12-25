@@ -37,31 +37,51 @@ with TemporaryDirectory() as temp, sync_playwright() as pw:
     page = browser.new_page(viewport={'width':1365,'height':900})
     errors = []
     page.on('pageerror', lambda e: errors.append(str(e)))
-    page.add_init_script("""(() => {
+    init_script = """(() => {
       const Original = window.Audio;
       window.decks = [];
       window.Audio = function (...args) {
         const a = new Original(...args); decks.push(a); return a;
       };
       window.Audio.prototype = Original.prototype;
+      window.bufferStarts=0; window.liveBuffers=new Set(); window.peakBuffers=0;
+      const startBuffer=AudioBufferSourceNode.prototype.start;
+      AudioBufferSourceNode.prototype.start=function(...args) {
+        const result=startBuffer.apply(this,args);
+        window.bufferStarts++; liveBuffers.add(this);
+        peakBuffers=Math.max(peakBuffers,liveBuffers.size);
+        this.addEventListener('ended',()=>liveBuffers.delete(this),{once:true});
+        return result;
+      };
+      window.deckParams=new WeakSet(); window.deckRamps=[];
+      const ramp=AudioParam.prototype.linearRampToValueAtTime;
+      AudioParam.prototype.linearRampToValueAtTime=function(value,time){
+        if(deckParams.has(this)) deckRamps.push(value);
+        return ramp.call(this,value,time);
+      };
       const connect = AudioNode.prototype.connect;
       AudioNode.prototype.connect = function(out,...args) {
+        if (this instanceof MediaElementAudioSourceNode && out instanceof GainNode)
+          deckParams.add(out.gain);
         if (out instanceof AudioDestinationNode) {
           window.meter = this.context.createAnalyser();
           connect.call(this, window.meter);
         }
         return connect.call(this,out,...args);
       };
-      window.rms = () => {
-        if (!window.meter) return 0;
+      window.audioStats = () => {
+        if (!window.meter) return {rms:0,peak:0};
         const data = new Float32Array(meter.fftSize);
         meter.getFloatTimeDomainData(data);
-        return Math.sqrt(data.reduce((s,x)=>s+x*x,0)/data.length);
+        return {rms:Math.sqrt(data.reduce((s,x)=>s+x*x,0)/data.length),
+                peak:data.reduce((s,x)=>Math.max(s,Math.abs(x)),0)};
       };
+      window.rms = () => audioStats().rms;
       const realNow = Date.now;
       window.jump = new Date(2026, 11, 25, 12).getTime() - realNow();
       Date.now = () => realNow() + window.jump;
-    })()""")
+    })()"""
+    page.add_init_script(init_script)
     page.set_default_timeout(10000)
     page.goto(f'http://127.0.0.1:{server.server_port}/pure-music/')
     def btn(name): return page.get_by_role('button', name=name, exact=True)
@@ -98,6 +118,8 @@ with TemporaryDirectory() as temp, sync_playwright() as pw:
     assert not page.evaluate('!!window.meter')
     click('只听背景音')
     rms_above()
+    page.wait_for_function('liveBuffers.size === 3')
+    expect(page.locator('.mixer')).to_contain_text('长听渐变')
     assert page.evaluate('decks.every(a=>a.paused)')
     page.get_by_label('背景音总音量').press('Home')
     rms_silent()
@@ -136,6 +158,13 @@ with TemporaryDirectory() as temp, sync_playwright() as pw:
     expect(page.locator('.controls')).to_have_count(0)
     page.wait_for_function('decks.filter(a=>!a.paused).length<=1')
     assert not page.locator('main').evaluate('e=>e.classList.contains("immersive")')
+    page.wait_for_function('rms()>.002 && decks.filter(a=>!a.paused).length===1 && decks.find(a=>!a.paused).duration>3')
+    page.evaluate("""()=>{deckRamps.length=0;const a=decks.find(a=>!a.paused);
+      a.currentTime=a.duration-.65}""")
+    page.wait_for_function('deckRamps.includes(0)')
+    expect(page.locator('main h1')).to_have_text('Test tone two')
+    page.wait_for_function('rms()>.002 && deckRamps.includes(1)')
+    assert page.evaluate('decks.filter(a=>!a.paused).length===1')
     page.keyboard.press('r')
     page.wait_for_function('rms()>.002')
     click('全部暂停')
@@ -264,23 +293,53 @@ with TemporaryDirectory() as temp, sync_playwright() as pw:
             click('只听背景音')
             rms_above()
     print('PASS all 15 procedural background sounds',flush=True)
-    if os.getenv('LONG'):
-        # Cross two longest-buffer loop durations with an ambience mix, while
-        # checking the actual downstream audio analyser (not speaker volume).
-        click('全部关闭')
-        click('自然')
-        for name in ['窗边细雨','远处海浪','山间风声']:
-            page.locator('.sounds button').filter(has_text=__import__('re').compile('^[✓＋]'+name+'$')).click()
-        click('只听背景音')
-        rms_above()
-        result=page.evaluate("""async()=>{let minimum=1;const started=performance.now();
-          while(performance.now()-started<100000){
-            minimum=Math.min(minimum,rms()); await new Promise(r=>setTimeout(r,200));
-          }return {seconds:(performance.now()-started)/1000,minimum}}""")
-        assert result['seconds']>=100 and result['minimum']>.001, result
-        click('全部关闭')
-        rms_silent()
-        print('PASS 100-second 3-source loop smoke',result,flush=True)
+    # Cancel an in-flight request: a late worker response must not revive sound.
+    click('全部关闭')
+    rms_silent()
+    click('自然')
+    page.locator('.sounds button').filter(has_text='窗边细雨').click()
+    page.evaluate("""async()=>{const buttons=[...document.querySelectorAll('button')];
+      buttons.find(b=>b.textContent.trim()==='只听背景音').click();
+      await Promise.resolve();
+      buttons.find(b=>b.textContent.trim()==='全部关闭').click();
+    }""")
+    page.wait_for_timeout(1500)
+    assert page.evaluate('rms() < .0001 && liveBuffers.size===0')
+    # Real-time renewal, with enough time for all three replacement variants.
+    for name in ['窗边细雨','远处海浪','山间风声']:
+        page.locator('.sounds button').filter(has_text=__import__('re').compile('^[✓＋]'+name+'$')).click()
+    click('只听背景音')
+    page.wait_for_function('liveBuffers.size===3 && rms()>.002')
+    expect(page.locator('.mixer')).to_contain_text('长听渐变')
+    seconds=int(os.getenv('SOAK_SECONDS','180' if os.getenv('LONG') else '55'))
+    assert seconds>=55
+    result={'seconds':0,'minimum':1,'maximum':0,'peak':0,'renewals':0}
+    while result['seconds'] < seconds:
+        chunk=min(60,max(1,seconds-result['seconds']))
+        measured=page.evaluate("""async(seconds)=>{let minimum=1, maximum=0, peak=0;
+          const started=performance.now(), first=bufferStarts;
+          while(performance.now()-started<seconds*1000){
+            const reading=audioStats();
+            minimum=Math.min(minimum,reading.rms);
+            peak=Math.max(peak,reading.peak);
+            maximum=Math.max(maximum,liveBuffers.size);
+            await new Promise(r=>setTimeout(r,200));
+          }
+          return {seconds:(performance.now()-started)/1000,minimum,maximum,peak,renewals:bufferStarts-first}
+        }""",chunk)
+        result['seconds']+=measured['seconds']
+        result['minimum']=min(result['minimum'],measured['minimum'])
+        result['maximum']=max(result['maximum'],measured['maximum'])
+        result['peak']=max(result['peak'],measured['peak'])
+        result['renewals']+=measured['renewals']
+        assert measured['minimum']>.001 and measured['maximum']<=6 and measured['peak']<1, measured
+        expect(page.locator('.mixer')).to_contain_text('长听渐变')
+        print('SOAK progress',result,flush=True)
+    assert result['seconds']>=seconds and result['renewals']>=3*(seconds//55), result
+    click('全部关闭')
+    rms_silent()
+    page.wait_for_function('liveBuffers.size===0')
+    print('PASS cross-variant 3-source soak (actual audio-clock samples)',result,flush=True)
     if btn('全部关闭').is_enabled(): click('全部关闭')
     rms_silent()
     page.wait_for_function('!!navigator.serviceWorker.controller', timeout=15000)
@@ -288,8 +347,78 @@ with TemporaryDirectory() as temp, sync_playwright() as pw:
     page.reload(wait_until='domcontentloaded')
     expect(page.locator('main')).to_be_visible()
     assert page.evaluate('!window.meter')
+    click('专注')
+    page.locator('.study-preset').first.click()
+    expect(page.locator('.readout')).to_contain_text(__import__('re').compile(r'50:00|49:5[0-9]'))
+    page.wait_for_function('liveBuffers.size===2 && rms()>.002')
+    shot('study-preset-mobile')
+    title('关闭专注')
+    click('背景音')
+    expect(page.locator('.mixer')).to_contain_text('长听渐变')
+    title('关闭背景音面板')
+    click('全部暂停')
+    rms_silent()
     page.context.set_offline(False)
-    print('PASS offline shell and silent reopening',flush=True)
+    click('专注')
+    click('番茄循环')
+    page.get_by_label('专注分钟').fill('1')
+    page.get_by_label('休息分钟').fill('1')
+    click('2 轮')
+    click('开始计时')
+    for label in ['休息中 · 1/2','专注中 · 2/2','休息中 · 2/2','专注完成']:
+        page.evaluate('jump+=61000')
+        expect(page.locator('.readout')).to_contain_text(label)
+    expect(page.locator('.readout')).to_contain_text('00:00')
+    click('时钟')
+    click('2 轮')
+    click('开始计时')
+    page.evaluate('jump+=300000')
+    expect(page.locator('.readout')).to_contain_text('专注完成')
+    print('PASS offline worker, quiet presets, finite Pomodoro and suspended-clock completion',flush=True)
+    assert not errors, errors
+    fallback=browser.new_page(viewport={'width':800,'height':700})
+    fallback.on('pageerror',lambda e:errors.append(str(e)))
+    fallback.add_init_script(init_script)
+    fallback.add_init_script("window.Worker=function(){throw new DOMException('test worker blocked','SecurityError')}")
+    fallback.goto(f'http://127.0.0.1:{server.server_port}/pure-music/')
+    fallback.get_by_role('button',name='背景音',exact=True).click()
+    fallback.get_by_role('button',name='只听背景音',exact=True).click()
+    fallback.wait_for_function('rms()>.002')
+    expect(fallback.locator('.mixer')).to_contain_text('兼容循环')
+    fallback.get_by_role('button',name='全部关闭',exact=True).click()
+    fallback.wait_for_function('rms()<.0001 && liveBuffers.size===0')
+    fallback.close()
+    # Simulate an error after the first successful worker render. The old
+    # loop should survive rather than cutting the background sound.
+    degraded=browser.new_page(viewport={'width':800,'height':700})
+    degraded.on('pageerror',lambda e:errors.append(str(e)))
+    degraded.add_init_script(init_script)
+    degraded.add_init_script("""(() => {
+      const Original=window.Worker;
+      window.Worker=function(...args){
+        const worker=new Original(...args), post=worker.postMessage.bind(worker);
+        let sent=0;
+        worker.postMessage=function(...message){
+          if(++sent>1){setTimeout(()=>worker.dispatchEvent(new ErrorEvent('error',{message:'test renewal failure'})),0);return;}
+          return post(...message);
+        };
+        return worker;
+      }
+    })()""")
+    degraded.goto(f'http://127.0.0.1:{server.server_port}/pure-music/')
+    degraded.get_by_role('button',name='背景音',exact=True).click()
+    degraded.get_by_role('button',name='全部关闭',exact=True).click()
+    degraded.get_by_role('button',name='噪音',exact=True).click()
+    degraded.locator('.sounds button').filter(has_text='白噪声').click()
+    degraded.get_by_role('button',name='只听背景音',exact=True).click()
+    expect(degraded.locator('.mixer')).to_contain_text('长听渐变')
+    degraded.wait_for_function('liveBuffers.size===1 && rms()>.002')
+    expect(degraded.locator('.mixer')).to_contain_text('兼容循环',timeout=25000)
+    assert degraded.evaluate('liveBuffers.size===1 && rms()>.002')
+    degraded.get_by_role('button',name='全部关闭',exact=True).click()
+    degraded.wait_for_function('rms()<.0001 && liveBuffers.size===0')
+    degraded.close()
+    print('PASS worker startup/renewal failure graceful loop fallback',flush=True)
     assert not errors, errors
     print('PASS Chromium',browser.version,flush=True)
     browser.close()

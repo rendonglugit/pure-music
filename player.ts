@@ -1,7 +1,8 @@
 import { computed, ref, watch } from "vue";
 import { tracks, artist } from "./collection";
 import { parseBlob } from "music-metadata";
-import { landscapeAudio, sounds } from "./nature";
+import { sounds } from "./nature";
+import { Soundscape } from "./soundscape";
 import { locked, recordMode, sleepLevel } from "./studio";
 export const outputVolume = ref(1),
   gentleSwitch = ref(true);
@@ -26,12 +27,21 @@ export const mode = ref(0),
   level = ref(0.42),
   levels = ref(sounds.map(() => 0.78)),
   activeSounds = ref<number[]>([]);
-const streams = new Map<
-  number,
-  { source: AudioBufferSourceNode; mix: GainNode }
->();
+const streams = new Map<number, Soundscape>();
+const streamStates = new Map<number, "preparing" | "evolving" | "loop">();
 let ambient: GainNode;
-const retiring = new Set<() => void>();
+const retiring = new Set<Soundscape>();
+export const soundscapeMode = ref<"preparing" | "evolving" | "loop">(
+  "preparing",
+);
+function syncSoundscapeMode() {
+  const states = [...streamStates.values()];
+  soundscapeMode.value = states.includes("loop")
+    ? "loop"
+    : states.length && states.every((s) => s === "evolving")
+      ? "evolving"
+      : "preparing";
+}
 export function setLevel(value: number) {
   level.value = value;
   ambient?.gain.setTargetAtTime(value, context.currentTime, 0.045);
@@ -41,31 +51,26 @@ export function setTrackLevel(id: number, value: number) {
   streams.get(id)?.mix.gain.setTargetAtTime(value, context.currentTime, 0.045);
 }
 function stopSound(id: number, immediate = false) {
-  const node = streams.get(id);
-  if (!node) return;
-  const { source, mix } = node;
-  if (immediate) {
-    mix.gain.cancelScheduledValues(context.currentTime);
-    mix.gain.setValueAtTime(0, context.currentTime);
-  } else mix.gain.setTargetAtTime(0, context.currentTime, 0.045);
-  const dispose = () => {
-    if (!retiring.delete(dispose)) return;
-    source.onended = null;
-    source.disconnect();
-    mix.disconnect();
-    // The source is one-shot; dropping references lets its buffer be collected.
-  };
-  retiring.add(dispose);
-  source.onended = dispose;
-  source.stop(context.currentTime + (immediate ? 0 : 0.32));
-  if (immediate) dispose();
-  while (retiring.size > 3) retiring.values().next().value?.();
+  const stream = streams.get(id);
+  if (!stream) return;
   streams.delete(id);
+  streamStates.delete(id);
+  syncSoundscapeMode();
   activeSounds.value = [...streams.keys()];
+  retiring.add(stream);
+  stream.stop(immediate, () => retiring.delete(stream));
+  while (retiring.size > 3) {
+    const old = retiring.values().next().value!;
+    retiring.delete(old);
+    old.dispose();
+  }
 }
 export function silence(immediate = false) {
   for (const id of streams.keys()) stopSound(id, immediate);
-  if (immediate) for (const dispose of retiring) dispose();
+  if (immediate) {
+    for (const stream of retiring) stream.dispose();
+    retiring.clear();
+  }
 }
 export function sound(id: number) {
   if (streams.has(id)) return stopSound(id);
@@ -78,27 +83,30 @@ export function sound(id: number) {
     return;
   try {
     start();
+    const stream = new Soundscape(
+      context,
+      id,
+      ambient,
+      levels.value[id],
+      (state) => {
+        if (streams.get(id) !== stream) return;
+        if (state === "failed") {
+          stopSound(id, true);
+          error.value = "背景音无法加载，请减少混音后重试";
+        } else {
+          streamStates.set(id, state);
+          syncSoundscapeMode();
+        }
+      },
+    );
+    streams.set(id, stream);
+    streamStates.set(id, "preparing");
+    syncSoundscapeMode();
+    activeSounds.value = [...streams.keys()];
+    stream.begin();
   } catch {
-    error.value = "当前浏览器无法启动声音";
-    return;
+    error.value = "当前浏览器无法启动背景音";
   }
-  const source = context.createBufferSource(),
-    mix = context.createGain();
-  try {
-    source.buffer = landscapeAudio(context, id);
-    source.loop = true;
-    source.connect(mix).connect(ambient);
-    mix.gain.value = 0;
-    mix.gain.setTargetAtTime(levels.value[id], context.currentTime, 0.14);
-    source.start(0, Math.random() * source.buffer.duration);
-  } catch {
-    source.disconnect();
-    mix.disconnect();
-    error.value = "背景音无法加载，请减少混音后重试";
-    return;
-  }
-  streams.set(id, { source, mix });
-  activeSounds.value = [...streams.keys()];
 }
 type Track = {
   builtin?: number;
@@ -130,6 +138,8 @@ const deckGains = new Map<HTMLAudioElement, GainNode>();
 const prepared = new Map<HTMLAudioElement, Track>();
 const fadeTimers = new Map<HTMLAudioElement, number>();
 const canFade = () => gentleSwitch.value && !locked.value && !recordMode.value;
+const softCut = () => gentleSwitch.value && !canFade();
+let tailFade: HTMLAudioElement | undefined;
 let outgoing: HTMLAudioElement | undefined;
 let reminder: OscillatorNode | undefined;
 function finishOutgoing(preload = true) {
@@ -151,7 +161,11 @@ watch(
     }
     if (!canFade()) {
       finishOutgoing();
+      tailFade = undefined;
       deckLevel(decks[active], 1);
+    } else if (tailFade) {
+      deckLevel(tailFade, 1);
+      tailFade = undefined;
     }
   },
   { flush: "sync" },
@@ -173,6 +187,7 @@ let active = 0,
   version = 0;
 function prepare(a: HTMLAudioElement, t?: Track) {
   cancelFade(a);
+  if (tailFade === a) tailFade = undefined;
   a.pause();
   if (t) prepared.set(a, t);
   else prepared.delete(a);
@@ -278,14 +293,26 @@ export function setOutput(v: number) {
     );
 }
 const meterBuffer = new Float32Array(4096);
-export function peakDb() {
-  if (!analyser) return -Infinity;
+export function mixReading() {
+  if (!analyser) return { peak: -Infinity, rms: -Infinity };
   analyser.getFloatTimeDomainData(meterBuffer);
-  let peak = 0;
-  for (const s of meterBuffer) peak = Math.max(peak, Math.abs(s));
-  return peak > 0 ? 20 * Math.log10(peak) : -Infinity;
+  let peak = 0,
+    energy = 0;
+  for (const sample of meterBuffer) {
+    peak = Math.max(peak, Math.abs(sample));
+    energy += sample * sample;
+  }
+  const rms = Math.sqrt(energy / meterBuffer.length);
+  return {
+    peak: peak > 0 ? 20 * Math.log10(peak) : -Infinity,
+    rms: rms > 0 ? 20 * Math.log10(rms) : -Infinity,
+  };
 }
 export function seek(t: number) {
+  if (tailFade) {
+    deckLevel(tailFade, 1, 0.15);
+    tailFade = undefined;
+  }
   if (duration.value)
     decks[active].currentTime = Math.max(0, Math.min(duration.value, t));
 }
@@ -347,7 +374,7 @@ async function play() {
   starting.value = true;
   const token = ++version;
   const a = decks[active];
-  if (a.paused) deckLevel(a, canFade() ? 0 : 1);
+  if (a.paused) deckLevel(a, gentleSwitch.value ? 0 : 1);
   try {
     await a.play();
   } catch (e) {
@@ -368,6 +395,7 @@ async function play() {
 export function pauseMusic() {
   version++;
   starting.value = false;
+  tailFade = undefined;
   finishOutgoing(false);
   decks.forEach((a) => {
     cancelFade(a);
@@ -415,6 +443,23 @@ export function select(i: number) {
   a.ondurationchange = () => (duration.value = a.duration || 0);
   a.ontimeupdate = () => {
     position.value = a.currentTime;
+    const left = a.duration - a.currentTime;
+    if (
+      softCut() &&
+      a === decks[active] &&
+      playing.value &&
+      !a.paused &&
+      Number.isFinite(left) &&
+      left > 0 &&
+      left <= 0.7 &&
+      tailFade !== a
+    ) {
+      tailFade = a;
+      deckLevel(a, 0, left);
+    } else if (tailFade === a && left > 0.8) {
+      tailFade = undefined;
+      deckLevel(a, 1, 0.15);
+    }
     // Overlap only in listening mode; keep exact ended-driven cue boundaries in recordings.
     if (
       canFade() &&
@@ -443,7 +488,8 @@ export function select(i: number) {
         );
       } else finishOutgoing();
     }
-    deckLevel(a, 1, canFade() ? 0.65 : 0);
+    tailFade = undefined;
+    deckLevel(a, 1, canFade() ? 0.65 : softCut() ? 0.38 : 0);
     starting.value = false;
     window.dispatchEvent(new CustomEvent("track-playing", { detail: t }));
     playing.value = true;

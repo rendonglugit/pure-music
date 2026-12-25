@@ -168,6 +168,7 @@ import {
   mode,
   activeSounds,
   starting,
+  soundscapeMode,
   sound,
   level,
   setLevel,
@@ -630,7 +631,8 @@ watch([() => prefs.scene, themeId], () => {
           :aria-pressed="gentleSwitch"
           @click="gentleSwitch = !gentleSwitch"
         >
-          柔和切歌 · {{ gentleSwitch ? "开" : "关" }}（录制时不交叠）
+          柔和切歌 ·
+          {{ gentleSwitch ? "开" : "关" }}（录制时独立淡入淡出，不交叠）
         </button>
         <OfflinePanel />
       </aside>
@@ -702,7 +704,18 @@ watch([() => prefs.scene, themeId], () => {
           </button>
         </div>
         <p>
-          原创合成 · {{ !hasSound ? "待播放" : "正在混合" }}
+          原创合成 ·
+          {{
+            !hasSound
+              ? "待播放"
+              : !activeSounds.length
+                ? "未开启背景音"
+                : soundscapeMode === "preparing"
+                  ? "准备背景音"
+                  : soundscapeMode === "loop"
+                    ? "兼容循环"
+                    : "长听渐变"
+          }}
           {{ selectedSounds.length }} / 3
           {{ selectedSounds.length === 3 ? " · 先关闭一种再添加" : "" }}
           {{ !hasSound ? " · 选择后点只听背景音或返回开始" : "" }}

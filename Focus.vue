@@ -13,7 +13,9 @@ import {
   timerText,
   todayFocus,
   toggleReminder,
+  planRounds,
 } from "./studio";
+import { studyPresets, startStudyPreset } from "./session";
 function quick(n: number) {
   wall();
   timer.type = 0;
@@ -29,6 +31,21 @@ function quick(n: number) {
     今日专注 · {{ todayFocus.sessions }} 次 /
     {{ todayFocus.minutes }} 分钟（仅本机）
   </p>
+  <div class="study-presets">
+    <strong>伴学氛围</strong>
+    <p>一键换画面、只听背景音并开始计时，不删除现有歌单。</p>
+    <button
+      v-for="(preset, i) in studyPresets"
+      :key="preset.name"
+      class="study-preset"
+      @click="startStudyPreset(i)"
+    >
+      <span
+        >{{ preset.name }}<small>{{ preset.desc }}</small></span
+      >
+      <span>{{ preset.minutes }} 分钟</span>
+    </button>
+  </div>
   <div class="tabs">
     <button
       v-for="(t, i) in ['倒计时', '正计时', '番茄循环']"
@@ -42,9 +59,10 @@ function quick(n: number) {
       {{ t }}
     </button>
   </div>
-  <div v-if="timer.type === 0">
-    <button @click="quick(25)">专注 25 分</button
-    ><button @click="quick(50)">专注 50 分</button>
+  <div class="focus-quick" v-if="timer.type === 0">
+    <button v-for="n in [25, 50, 60, 120]" :key="n" @click="quick(n)">
+      专注 {{ n }} 分
+    </button>
   </div>
   <label v-if="timer.type !== 1"
     >专注分钟<input
@@ -62,6 +80,17 @@ function quick(n: number) {
       v-model.number="timer.rest"
       :disabled="!!end"
   /></label>
+  <div v-if="timer.type === 2" class="tabs" aria-label="番茄轮数">
+    <button
+      v-for="n in [0, 2, 4]"
+      :key="n"
+      :aria-pressed="planRounds === n"
+      :disabled="remaining !== null && remaining > 0"
+      @click="planRounds = n"
+    >
+      {{ n ? n + " 轮" : "持续" }}
+    </button>
+  </div>
   <div>
     <button class="primary" @click="focus()">
       {{
@@ -78,7 +107,9 @@ function quick(n: number) {
       timer.stop ? "最后 30 秒渐弱并暂停全部声音" : "仅停止计时，声音继续"
     }}
   </button>
-  <p v-if="timer.type === 2">专注与休息交替循环，音乐持续。点时钟结束循环。</p>
+  <p v-if="timer.type === 2">
+    专注与休息交替，声音持续。有限轮次包含最后一次休息；点时钟结束或重新选轮数。
+  </p>
   <button
     v-if="timer.type !== 1"
     :aria-pressed="timer.remind"
@@ -91,3 +122,36 @@ function quick(n: number) {
   </button>
   <p v-if="wakeNote">{{ wakeNote }}</p>
 </template>
+
+<style>
+.controls aside .study-presets {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 7px;
+  background: #ffffff08;
+  border: 1px solid #ffffff12;
+  padding: 10px;
+  border-radius: 17px;
+}
+.study-preset {
+  justify-content: space-between;
+  text-align: left;
+  gap: 8px;
+  font-size: 13px;
+  min-height: 52px;
+}
+.study-preset small {
+  display: block;
+  margin-top: 4px;
+  padding: 0;
+  text-align: left;
+  color: #d3d4ce;
+  background: none;
+  font-size: 11px;
+}
+.controls aside .focus-quick {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+</style>

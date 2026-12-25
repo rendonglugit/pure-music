@@ -97,6 +97,9 @@ export function toggleReminder() {
 export const locked = ref(false),
   recordMode = ref(false);
 export const phase = ref(0);
+// A finite plan is session-only; imported/shared v3 settings stay compatible.
+export const planRounds = ref(0),
+  completedRounds = ref(0);
 let focusPeriodMinutes = prefs.minutes;
 // One aggregate for the local calendar day; no task names or activity history.
 const focusKey = "pure.focus.daily.1";
@@ -168,7 +171,27 @@ function tick() {
       (phase.value === 2 && !resting.value)
     )
       completedFocus(end.value);
-    if (phase.value === 2) {
+    if (phase.value === 2 && planRounds.value) {
+      // A finite plan has at most four rounds, including each final rest.
+      // Consume elapsed boundaries without starting extra rounds after suspension.
+      while (end.value && t >= end.value) {
+        if (resting.value) {
+          completedRounds.value++;
+          if (completedRounds.value >= planRounds.value) {
+            end.value = 0;
+            remaining.value = 0;
+            resting.value = false;
+            break;
+          }
+          resting.value = false;
+          focusPeriodMinutes = prefs.minutes;
+          end.value += 60000 * prefs.minutes;
+        } else {
+          resting.value = true;
+          end.value += 60000 * timer.rest;
+        }
+      }
+    } else if (phase.value === 2) {
       const cycle = 60000 * (prefs.minutes + timer.rest);
       end.value += Math.floor((t - end.value) / cycle) * cycle;
       while (t >= end.value) {
@@ -202,6 +225,8 @@ export function focus(reset = false) {
     (!remaining.value && phase.value !== 1)
   ) {
     phase.value = timer.type;
+    completedRounds.value = 0;
+    if (phase.value !== 2) planRounds.value = 0;
     focusPeriodMinutes = prefs.minutes;
     resting.value = false;
     remaining.value = phase.value === 1 ? 0 : prefs.minutes * 60;
@@ -215,6 +240,7 @@ export function wall() {
   end.value = 0;
   remaining.value = null;
   resting.value = false;
+  planRounds.value = completedRounds.value = 0;
   view.value.clock = true;
 }
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -240,9 +266,15 @@ export const timerText = computed(() =>
         : "已暂停"
       : phase.value === 1
         ? "正计时"
-        : resting.value
-          ? "休息中"
-          : "专 注 中",
+        : phase.value === 2 && planRounds.value
+          ? (resting.value ? "休息中" : "专注中") +
+            " · " +
+            Math.min(planRounds.value, completedRounds.value + 1) +
+            "/" +
+            planRounds.value
+          : resting.value
+            ? "休息中"
+            : "专 注 中",
 );
 export const date = computed(() =>
   new Date(now.value).toLocaleDateString("en-US", {
