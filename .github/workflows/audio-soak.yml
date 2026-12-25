@@ -8,6 +8,10 @@ on:
       - soundscape.ts
       - soundscape.worker.ts
       - player.ts
+      - collection.ts
+      - catalog.json
+      - tools/music-build.mjs
+      - tests/music-check.mjs
       - tests/check.py
       - .github/workflows/audio-soak.yml
 permissions:
@@ -24,11 +28,12 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      - name: Install FFmpeg for catalog rendering and measurement
+        run: |
+          command -v ffmpeg || (sudo apt-get update && sudo apt-get install -y ffmpeg)
       - run: npm run build
       - name: Install browser and independent test tone tools
         run: |
-          sudo apt-get update
-          sudo apt-get install -y ffmpeg
           python -m pip install playwright
           python -m playwright install --with-deps chromium
       - name: Two-hour continuous three-layer renewal test

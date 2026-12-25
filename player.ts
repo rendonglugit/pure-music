@@ -1,24 +1,27 @@
 import { computed, reactive, ref, watch } from "vue";
-import { tracks, artist } from "./collection";
+import { tracks, trackArtist, groupOf, measuredGain } from "./collection";
 import { parseBlob } from "music-metadata";
 import { sounds } from "./nature";
 import { Soundscape } from "./soundscape";
 import { locked, recordMode, sleepLevel } from "./studio";
 export const outputVolume = ref(1),
-  gentleSwitch = ref(true);
+  gentleSwitch = ref(true),
+  consistentVolume = ref(true);
 try {
   const s = JSON.parse(localStorage.getItem("pure.audio.2") || "null");
   if (s && Number.isFinite(s.output) && s.output >= 0 && s.output <= 1)
     outputVolume.value = s.output;
   if (typeof s?.gentle === "boolean") gentleSwitch.value = s.gentle;
+  if (typeof s?.consistent === "boolean") consistentVolume.value = s.consistent;
 } catch {}
-watch([outputVolume, gentleSwitch], () => {
+watch([outputVolume, gentleSwitch, consistentVolume], () => {
   try {
     localStorage.setItem(
       "pure.audio.2",
       JSON.stringify({
         output: outputVolume.value,
         gentle: gentleSwitch.value,
+        consistent: consistentVolume.value,
       }),
     );
   } catch {}
@@ -138,6 +141,23 @@ let context: AudioContext,
 const decks = [new Audio(), new Audio()];
 const deckGains = new Map<HTMLAudioElement, GainNode>();
 const prepared = new Map<HTMLAudioElement, Track>();
+const matchGains = new Map<HTMLAudioElement, GainNode>();
+function matchLevel(t?: Track) {
+  return consistentVolume.value && t?.builtin !== undefined
+    ? measuredGain(t.builtin)
+    : 1;
+}
+watch(consistentVolume, () => {
+  if (!context) return;
+  for (const a of decks)
+    matchGains
+      .get(a)
+      ?.gain.setTargetAtTime(
+        matchLevel(prepared.get(a)),
+        context.currentTime,
+        0.08,
+      );
+});
 const fadeTimers = new Map<HTMLAudioElement, number>();
 const canFade = () => gentleSwitch.value && !locked.value && !recordMode.value;
 const softCut = () => gentleSwitch.value && !canFade();
@@ -193,6 +213,12 @@ function prepare(a: HTMLAudioElement, t?: Track) {
   a.pause();
   if (t) prepared.set(a, t);
   else prepared.delete(a);
+  // Reset gain only after the previous media has paused; the outgoing deck retains its own gain.
+  const matched = matchGains.get(a)?.gain;
+  if (matched) {
+    matched.cancelScheduledValues(context.currentTime);
+    matched.setValueAtTime(matchLevel(t), context.currentTime);
+  }
   if (a.src.startsWith("blob:")) URL.revokeObjectURL(a.src);
   a.removeAttribute("src");
   if (t?.file) a.src = URL.createObjectURL(t.file);
@@ -232,7 +258,14 @@ function start() {
     decks.forEach((a) => {
       const g = context.createGain();
       deckGains.set(a, g);
-      context.createMediaElementSource(a).connect(g).connect(master);
+      const matched = context.createGain();
+      matched.gain.value = matchLevel(prepared.get(a));
+      matchGains.set(a, matched);
+      context
+        .createMediaElementSource(a)
+        .connect(g)
+        .connect(matched)
+        .connect(master);
     });
   }
   void context.resume().catch(() => {
@@ -319,20 +352,23 @@ export function seek(t: number) {
     decks[active].currentTime = Math.max(0, Math.min(duration.value, t));
 }
 export function library(i: number) {
+  const group = groupOf(i);
+  const target = group.indexOf(i);
+  if (target < 0) return;
   if (
-    list.value.length === tracks.length &&
-    list.value.every((t, j) => t.builtin === j)
+    list.value.length === group.length &&
+    list.value.every((t, j) => t.builtin === group[j])
   ) {
-    if (index.value !== i || !playing.value) select(i);
+    if (index.value !== target || !playing.value) select(target);
     return;
   }
-  clear();
-  list.value = tracks.map((t, builtin) => ({
-    title: t.title,
-    artist,
+  if (current.value?.builtin === undefined) clear();
+  list.value = group.map((builtin) => ({
+    title: tracks[builtin].title,
+    artist: trackArtist(builtin),
     builtin,
   }));
-  select(i);
+  select(target);
 }
 export function add(files: File[]) {
   if (!files.length) return;
@@ -470,7 +506,7 @@ export function select(i: number) {
       !a.paused &&
       Number.isFinite(a.duration) &&
       a.duration > 3 &&
-      a.duration - a.currentTime < 0.65 &&
+      a.duration - a.currentTime < 1.25 &&
       (mode.value !== 0 || index.value < list.value.length - 1)
     )
       advance(1, true);
@@ -481,17 +517,17 @@ export function select(i: number) {
       const previous = outgoing;
       if (canFade()) {
         cancelFade(previous);
-        deckLevel(previous, 0, 0.55);
+        deckLevel(previous, 0, 1.05);
         fadeTimers.set(
           previous,
           window.setTimeout(() => {
             if (outgoing === previous) finishOutgoing();
-          }, 600),
+          }, 1100),
         );
       } else finishOutgoing();
     }
     tailFade = undefined;
-    deckLevel(a, 1, canFade() ? 0.65 : softCut() ? 0.38 : 0);
+    deckLevel(a, 1, canFade() ? 1.05 : softCut() ? 0.38 : 0);
     starting.value = false;
     window.dispatchEvent(new CustomEvent("track-playing", { detail: t }));
     playing.value = true;

@@ -34,6 +34,7 @@ import {
   outputVolume,
   setOutput,
   gentleSwitch,
+  consistentVolume,
 } from "./player";
 import Stage from "./Stage.vue";
 import {
@@ -46,7 +47,15 @@ import {
   end,
   remaining,
 } from "./studio";
-import { themes, tracks, credit, source, license } from "./collection";
+import {
+  themes,
+  tracks,
+  credit,
+  source,
+  license,
+  trackArtist,
+  trackGroups,
+} from "./collection";
 import {
   theme,
   themeId,
@@ -407,7 +416,9 @@ watch([() => prefs.scene, themeId], () => {
             (sourceType === 'library' ? tracks[chosen].title : '')
           : ''
       "
-      :artist="current?.artist || 'Kevin MacLeod'"
+      :artist="
+        current?.artist || (sourceType === 'library' ? trackArtist(chosen) : '')
+      "
       :cover="current?.cover"
       :bg="bg"
       :progress="percent"
@@ -426,7 +437,10 @@ watch([() => prefs.scene, themeId], () => {
               (sourceType === 'library' ? tracks[chosen].title : '')
             : ''
         "
-        :artist="current?.artist || 'Kevin MacLeod'"
+        :artist="
+          current?.artist ||
+          (sourceType === 'library' ? trackArtist(chosen) : '')
+        "
         :cover="current?.cover"
         :bg="bg"
         :progress="percent"
@@ -628,25 +642,37 @@ watch([() => prefs.scene, themeId], () => {
         >
           返回本地歌单
         </button>
-        <strong>精选 · Kevin MacLeod</strong>
-        <div class="song" v-for="(t, i) in tracks" :key="t.id">
-          <button :aria-pressed="current?.builtin === i" @click="pickTrack(i)">
-            {{ t.title }}<span>{{ t.length }}</span>
-          </button>
-          <p>
-            {{ t.style }} ·
-            <a target="_blank" rel="noopener" :href="source(i)">来源</a>
-          </p>
-          <button @click="copy(credit(i))">署名</button>
-        </div>
+        <button
+          :aria-pressed="consistentVolume"
+          @click="consistentVolume = !consistentVolume"
+        >
+          内置曲目音量均衡 · {{ consistentVolume ? "开" : "关" }}
+        </button>
+        <small>按整曲测量匹配响度，保留音乐强弱；本地文件不自动分析。</small>
+        <p>选择曲目后连续播放该组，不改变背景音。长听组没有人声与强节拍。</p>
+        <template v-for="group in trackGroups" :key="group.label">
+          <strong>{{ group.label }}</strong>
+          <div class="song" v-for="i in group.indices" :key="tracks[i].id">
+            <button
+              :aria-pressed="current?.builtin === i"
+              @click="pickTrack(i)"
+            >
+              {{ tracks[i].title }}<span>{{ tracks[i].length }}</span>
+            </button>
+            <p>
+              {{ tracks[i].style }} ·
+              <a target="_blank" rel="noopener" :href="source(i)">来源</a>
+            </p>
+            <button @click="copy(credit(i))">署名</button>
+          </div>
+        </template>
         <p>
-          录音已转码。发布请注明
-          <a :href="license" target="_blank">CC BY 4.0</a> 与来源。{{
-            copyNote
-          }}
+          原创为程序合成；精选录音发布需注明
+          <a :href="license" target="_blank" rel="noopener">CC BY 4.0</a>
+          与来源。{{ copyNote }}
         </p>
         <details>
-          <summary>七首完整署名</summary>
+          <summary>全部曲目来源与署名</summary>
           <pre>{{ tracks.map((_, i) => credit(i)).join("\n\n") }}</pre>
         </details>
         <button

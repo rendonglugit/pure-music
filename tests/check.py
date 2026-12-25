@@ -1,5 +1,5 @@
-"""Production-entry smoke checks. Only independently generated test tones are served.
-Actual licensed music is never read by this test, even on CI."""
+"""Production-entry smoke checks. Legacy licensed music is substituted with
+independent test tones; the four repository-generated originals play as built."""
 from playwright.sync_api import sync_playwright, expect
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
@@ -26,10 +26,41 @@ with TemporaryDirectory() as temp, sync_playwright() as pw:
             super().__init__(*args, directory=temp, **kw)
         def log_message(self, *args): pass
         def translate_path(self, path):
-            if '/music/' in path and path.split('?')[0].endswith('.mp3'):
+            if '/music/' in path and path.split('?')[0].endswith('.mp3') and '/music/pm-' not in path:
                 # No actual repository music bytes enter the test.
                 return str(root / 'one.mp3')
             return super().translate_path(path)
+        def send_head(self):
+            # Real long MP3 playback/seek requires the byte ranges provided by
+            # GitHub Pages. SimpleHTTPRequestHandler alone ignores Range.
+            from re import fullmatch
+            fpath=self.translate_path(self.path)
+            self.byte_range=None
+            if '/music/pm-' in self.path and self.headers.get('Range') and os.path.isfile(fpath):
+                size=os.path.getsize(fpath)
+                match=fullmatch(r'bytes=(\d*)-(\d*)',self.headers['Range'])
+                if not match or not any(match.groups()):
+                    self.send_error(416);return None
+                begin=int(match[1]) if match[1] else max(0,size-int(match[2]))
+                end=min(int(match[2]),size-1) if match[1] and match[2] else size-1
+                if begin>=size or end<begin:
+                    self.send_error(416);return None
+                self.send_response(206)
+                self.send_header('Content-Type','audio/mpeg')
+                self.send_header('Content-Range',f'bytes {begin}-{end}/{size}')
+                self.send_header('Accept-Ranges','bytes')
+                self.send_header('Content-Length',str(end-begin+1))
+                self.end_headers()
+                f=open(fpath,'rb');f.seek(begin);self.byte_range=end-begin+1
+                return f
+            return super().send_head()
+        def copyfile(self, source, outputfile):
+            if self.byte_range is None:return super().copyfile(source,outputfile)
+            remain=self.byte_range
+            while remain:
+                data=source.read(min(65536,remain))
+                if not data:break
+                outputfile.write(data);remain-=len(data)
     server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
     Thread(target=server.serve_forever, daemon=True).start()
     browser = pw.chromium.launch(executable_path=os.getenv('CHROMIUM'),
@@ -53,7 +84,7 @@ with TemporaryDirectory() as temp, sync_playwright() as pw:
         this.addEventListener('ended',()=>liveBuffers.delete(this),{once:true});
         return result;
       };
-      window.deckParams=new WeakSet(); window.deckRamps=[];
+      window.deckParams=new WeakSet(); window.deckRamps=[]; window.matchParams=new Map(); window.deckOwners=new Map();
       const ramp=AudioParam.prototype.linearRampToValueAtTime;
       AudioParam.prototype.linearRampToValueAtTime=function(value,time){
         if(deckParams.has(this)) deckRamps.push(value);
@@ -62,7 +93,8 @@ with TemporaryDirectory() as temp, sync_playwright() as pw:
       const connect = AudioNode.prototype.connect;
       AudioNode.prototype.connect = function(out,...args) {
         if (this instanceof MediaElementAudioSourceNode && out instanceof GainNode)
-          deckParams.add(out.gain);
+          { deckParams.add(out.gain); deckOwners.set(out,this.mediaElement); }
+        if (deckOwners.has(this) && out instanceof GainNode) matchParams.set(deckOwners.get(this), out.gain);
         if (out instanceof AudioDestinationNode) {
           window.meter = this.context.createAnalyser();
           connect.call(this, window.meter);
@@ -170,6 +202,82 @@ with TemporaryDirectory() as temp, sync_playwright() as pw:
     click('全部暂停')
     rms_silent()
     print('PASS local MP3, invalid import preservation, failed track skip, capture cutover', flush=True)
+
+    # Independently generated originals play the actual built MP3 files.
+    music=browser.new_page(viewport={'width':390,'height':844})
+    music.on('pageerror',lambda e:errors.append(str(e)))
+    music.add_init_script(init_script)
+    music.goto(f'http://127.0.0.1:{server.server_port}/pure-music/')
+    music.get_by_role('button',name='背景音',exact=True).click()
+    music.get_by_role('button',name='清空背景音',exact=True).click()
+    music.get_by_title('关闭背景音面板',exact=True).click()
+    music.get_by_title('音乐歌单',exact=True).click()
+    expect(music.locator('.song')).to_have_count(11)
+    expect(music.get_by_text('学习长听 · 原创合成',exact=True)).to_be_visible()
+    assert music.evaluate('document.documentElement.scrollWidth<=innerWidth+1')
+    music.screenshot(path=proof/'long-listening-mobile.png')
+    music.locator('.song button').filter(has_text='窗边微光').click()
+    expect(music.locator('main h1')).to_have_text('窗边微光')
+    music.wait_for_function('decks.some(a=>!a.paused&&a.duration>300) && rms()>.002')
+    assert music.evaluate('decks.find(a=>!a.paused).src.includes("pm-window-light")')
+    levels=json.loads(Path('music-levels.generated.json').read_text())
+    gain=10**(levels['pm-window-light']['gainDb']/20)
+    music.wait_for_function('(g)=>Math.abs(matchParams.get(decks.find(a=>!a.paused)).value-g)<.001',arg=gain)
+    music.get_by_role('button',name='内置曲目音量均衡 · 开').click()
+    music.wait_for_function('Math.abs(matchParams.get(decks.find(a=>!a.paused)).value-1)<.005')
+    music.get_by_role('button',name='内置曲目音量均衡 · 关').click()
+    music.wait_for_function('(g)=>Math.abs(matchParams.get(decks.find(a=>!a.paused)).value-g)<.005',arg=gain)
+    # Switch without stopping the old deck until the successor genuinely plays.
+    music.evaluate('window.transitionSamples=[];window.transitionTimer=setInterval(()=>transitionSamples.push(audioStats()),50)')
+    music.locator('.song button').filter(has_text='纸上浮云').click()
+    expect(music.locator('main h1')).to_have_text('纸上浮云')
+    music.wait_for_function('decks.filter(a=>!a.paused).length===2')
+    music.wait_for_function('decks.filter(a=>!a.paused).length===1 && rms()>.002')
+    music.wait_for_function('(g)=>Math.abs(matchParams.get(decks.find(a=>!a.paused)).value-g)<.005',arg=10**(levels['pm-paper-clouds']['gainDb']/20))
+    assert music.evaluate('decks.find(a=>!a.paused).src.includes("pm-paper-clouds")')
+    samples=music.evaluate('clearInterval(transitionTimer);transitionSamples')
+    assert len(samples)>=10 and max(s['peak'] for s in samples)<1
+    run=longest=0
+    for s in samples:
+        run=run+1 if s['rms']<.0006 else 0
+        longest=max(longest,run)
+    assert longest<10, 'Sustained silence across playing-deck transition'
+    print('PASS real original overlap: '+str(len(samples))+' samples, peak='+str(max(s['peak'] for s in samples))+', longest near-silence samples='+str(longest),flush=True)
+    music.wait_for_function('decks.find(a=>!a.paused).seekable.length>0')
+    music.evaluate('const a=decks.find(a=>!a.paused); a.currentTime=a.duration-1.1')
+    expect(music.locator('main h1')).to_have_text('蓝调时分',timeout=15000)
+    music.wait_for_function('decks.filter(a=>!a.paused).length===1 && rms()>.002')
+    music.evaluate('const a=decks.find(a=>!a.paused); a.currentTime=70')
+    music.wait_for_function('rms()>.002')
+    music.locator('.song button').filter(has_text='寂静轨道').click()
+    expect(music.locator('main h1')).to_have_text('寂静轨道')
+    music.wait_for_function('decks.filter(a=>!a.paused).length===1 && decks.find(a=>!a.paused).src.includes("pm-still-orbit") && rms()>.002')
+    # Old catalog indices, artists, and credits remain distinct; selecting a
+    # licensed song starts that group's queue, not a stale original.
+    music.locator('.song button').filter(has_text='Windswept').click()
+    expect(music.locator('main h1')).to_have_text('Windswept')
+    music.wait_for_function('decks.filter(a=>!a.paused).length===1 && rms()>.002')
+    assert music.evaluate('decks.find(a=>!a.paused).src.includes("USUAN1100757")')
+    music.get_by_role('button',name='内置曲目音量均衡 · 开').click()
+    music.reload()
+    music.get_by_title('音乐歌单',exact=True).click()
+    expect(music.get_by_role('button',name='内置曲目音量均衡 · 关')).to_be_visible()
+    music.wait_for_function('!!navigator.serviceWorker.controller',timeout=15000)
+    music.locator('.offline-panel summary').click()
+    download=music.get_by_role('button',name=__import__('re').compile('下载精选音乐'))
+    expect(download).to_contain_text('0/11')
+    download.click()
+    expect(music.get_by_role('button',name=__import__('re').compile('音乐已下载'))).to_contain_text('11/11',timeout=40000)
+    music.context.set_offline(True)
+    music.locator('.song button').filter(has_text='寂静轨道').click()
+    music.wait_for_function('decks.some(a=>!a.paused&&a.duration>350)&&rms()>.002')
+    assert music.evaluate('decks.find(a=>!a.paused).src.includes("pm-still-orbit")')
+    music.context.set_offline(False)
+    music.get_by_role('button',name='移除缓存',exact=True).click()
+    expect(music.get_by_role('button',name=__import__('re').compile('下载精选音乐'))).to_contain_text('0/11')
+    music.close()
+    print('PASS offline 11-track download, actual original playback from cache and removal',flush=True)
+    print('PASS original actual media, curated groups, independent track gains, natural advance, preference persistence',flush=True)
 
     # Reminder must be routed to shared master, even when no music is playing.
     page.get_by_label('总音量',exact=True).press('Home')

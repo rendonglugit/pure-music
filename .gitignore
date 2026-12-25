@@ -1,3 +1,5 @@
 node_modules/
 dist/
 proof/
+music-levels.generated.json
+public/music/pm-*.mp3

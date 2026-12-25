@@ -91,7 +91,7 @@ export async function cacheMusic() {
       }
       await refreshCache();
     }
-    offlineNotice.value = "七首内置音乐已缓存，可断网播放。";
+    offlineNotice.value = `${tracks.length} 首内置音乐已缓存，可断网播放。`;
   } catch {
     offlineNotice.value = "部分音乐未下载，联网后可重试；已缓存的曲目保留。";
   } finally {

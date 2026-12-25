@@ -13,6 +13,7 @@ import {
   removeOffline,
   refreshCache,
 } from "./offline";
+import { tracks, librarySize } from "./collection";
 import { onMounted } from "vue";
 onMounted(refreshCache);
 </script>
@@ -20,8 +21,11 @@ onMounted(refreshCache);
   <details class="offline-panel">
     <summary>安装与离线使用 · {{ online ? "联网" : "离线" }}</summary>
     <p>
-      网页和场景可离线使用。精选音乐需主动下载约 18
-      MB，用户本地文件不进缓存；浏览器可能回收缓存。锁屏控制支持情况以设备为准。
+      网页和场景可离线使用。内置音乐需主动下载约
+      {{
+        Math.ceil(librarySize / 1048576)
+      }}
+      MiB，用户本地文件不进缓存；浏览器可能回收缓存。锁屏控制支持情况以设备为准。
     </p>
     <button v-if="!installed" @click="installApp">
       {{ installAvailable ? "安装 Pure Music" : "添加到主屏幕说明" }}
@@ -30,16 +34,18 @@ onMounted(refreshCache);
     <div v-if="offlineAvailable" class="offline-actions">
       <button
         @click="cacheMusic"
-        :disabled="caching || !online || cachedCount === 7 || !offlineReady"
+        :disabled="
+          caching || !online || cachedCount === tracks.length || !offlineReady
+        "
       >
         {{
           caching
             ? "缓存中…"
-            : cachedCount === 7
+            : cachedCount === tracks.length
               ? "音乐已下载"
               : "下载精选音乐"
         }}
-        {{ cachedCount }}/7</button
+        {{ cachedCount }}/{{ tracks.length }}</button
       ><button :disabled="caching || !cachedCount" @click="removeOffline">
         移除缓存
       </button>

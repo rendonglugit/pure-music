@@ -3,42 +3,88 @@
     "id": "USUAN1100757",
     "title": "Windswept",
     "style": "吉他与弦乐",
-    "length": "03:28"
+    "length": "03:28",
+    "kind": "licensed",
+    "artist": "Kevin MacLeod"
   },
   {
     "id": "USUAN1100485",
     "title": "Memory Lane",
     "style": "独奏钢琴",
-    "length": "01:51"
+    "length": "01:51",
+    "kind": "licensed",
+    "artist": "Kevin MacLeod"
   },
   {
     "id": "USUAN1100224",
     "title": "Friday Morning",
     "style": "晨间钢琴",
-    "length": "03:30"
+    "length": "03:30",
+    "kind": "licensed",
+    "artist": "Kevin MacLeod"
   },
   {
     "id": "USUAN1100008",
     "title": "With the Sea",
     "style": "海岸钢琴",
-    "length": "02:43"
+    "length": "02:43",
+    "kind": "licensed",
+    "artist": "Kevin MacLeod"
   },
   {
     "id": "USUAN1100287",
     "title": "Comfortable Mystery",
     "style": "复古电钢琴",
-    "length": "03:56"
+    "length": "03:56",
+    "kind": "licensed",
+    "artist": "Kevin MacLeod"
   },
   {
     "id": "USUAN1100651",
     "title": "Sunset at Glengorm",
     "style": "合唱与氛围",
-    "length": "02:20"
+    "length": "02:20",
+    "kind": "licensed",
+    "artist": "Kevin MacLeod"
   },
   {
     "id": "USUAN1300046",
     "title": "Dream Culture",
     "style": "梦幻轻节拍",
-    "length": "03:34"
+    "length": "03:34",
+    "kind": "licensed",
+    "artist": "Kevin MacLeod"
+  },
+  {
+    "id": "pm-window-light",
+    "title": "窗边微光",
+    "style": "柔和琴键 · 慢速",
+    "length": "05:13",
+    "kind": "original",
+    "artist": "Pure Music 原创合成"
+  },
+  {
+    "id": "pm-paper-clouds",
+    "title": "纸上浮云",
+    "style": "暖色电钢琴 · 阅读",
+    "length": "05:05",
+    "kind": "original",
+    "artist": "Pure Music 原创合成"
+  },
+  {
+    "id": "pm-blue-hour",
+    "title": "蓝调时分",
+    "style": "轻拨琴弦 · 留白",
+    "length": "05:37",
+    "kind": "original",
+    "artist": "Pure Music 原创合成"
+  },
+  {
+    "id": "pm-still-orbit",
+    "title": "寂静轨道",
+    "style": "缓慢氛围 · 深度专注",
+    "length": "06:05",
+    "kind": "original",
+    "artist": "Pure Music 原创合成"
   }
 ]

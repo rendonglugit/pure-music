@@ -1,17 +1,52 @@
 import tracks from "./catalog.json";
 export { tracks };
-export const artist = "Kevin MacLeod";
+import levels from "./music-levels.generated.json";
+type MusicMeasurement = {
+  lufs: number;
+  truePeak: number;
+  gainDb: number;
+  bytes: number;
+};
+const measured = levels as Record<string, MusicMeasurement>;
+export const trackArtist = (i: number) => tracks[i]?.artist || "";
+export const isOriginal = (i: number) => tracks[i]?.kind === "original";
+export const trackGroups = [
+  {
+    label: "学习长听 · 原创合成",
+    indices: tracks.flatMap((t, i) => (t.kind === "original" ? [i] : [])),
+  },
+  {
+    label: "精选录音 · Kevin MacLeod",
+    indices: tracks.flatMap((t, i) => (t.kind === "licensed" ? [i] : [])),
+  },
+];
+export const groupOf = (i: number) =>
+  trackGroups.find((g) => g.indices.includes(i))?.indices || [];
+export const measuredGain = (i: number) => {
+  const db = measured[tracks[i]?.id]?.gainDb;
+  return Number.isFinite(db) ? 10 ** (db / 20) : 1;
+};
+export const librarySize = Object.values(measured).reduce(
+  (total, m) => total + m.bytes,
+  0,
+);
 export const license = "https://creativecommons.org/licenses/by/4.0/";
+const repo = "https://github.com/rendonglugit/pure-music";
 export const source = (i: number) =>
-  "https://incompetech.com/music/royalty-free/index.html?isrc=" + tracks[i].id;
+  isOriginal(i)
+    ? repo + "/blob/main/tools/music-build.mjs"
+    : "https://incompetech.com/music/royalty-free/index.html?isrc=" +
+      tracks[i].id;
 export const credit = (i: number) =>
-  '"' +
-  tracks[i].title +
-  '" Kevin MacLeod (incompetech.com)\n' +
-  source(i) +
-  "\nCC BY 4.0 · " +
-  license +
-  " · MP3 转码，视频配乐";
+  isOriginal(i)
+    ? `"${tracks[i].title}" · Pure Music 原创程序合成（AI 辅助）\n${repo}\n站内生成，不使用第三方录音；录制与投稿时建议标注上述来源。`
+    : '"' +
+      tracks[i].title +
+      '" Kevin MacLeod (incompetech.com)\n' +
+      source(i) +
+      "\nCC BY 4.0 · " +
+      license +
+      " · MP3 转码，音量匹配／视频配乐";
 export const themes = [
   {
     name: "湖畔日落",
