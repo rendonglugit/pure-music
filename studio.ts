@@ -90,10 +90,56 @@ watch(timer, () => {
     localStorage.setItem(timerKey, JSON.stringify(timer));
   } catch {}
 });
+export function toggleReminder() {
+  timer.remind = !timer.remind;
+  if (timer.remind) window.dispatchEvent(new Event("pure-timer-ready"));
+}
 export const locked = ref(false),
   recordMode = ref(false);
 export const phase = ref(0);
-let audio: AudioContext | undefined;
+let focusPeriodMinutes = prefs.minutes;
+// One aggregate for the local calendar day; no task names or activity history.
+const focusKey = "pure.focus.daily.1";
+const localDay = (value: number) => {
+  const d = new Date(value);
+  return [d.getFullYear(), d.getMonth() + 1, d.getDate()].join("-");
+};
+type DailyFocus = { day: string; sessions: number; minutes: number };
+const daily = ref<DailyFocus>({
+  day: localDay(Date.now()),
+  sessions: 0,
+  minutes: 0,
+});
+try {
+  const data = JSON.parse(localStorage.getItem(focusKey) || "null");
+  if (
+    data?.day === daily.value.day &&
+    Number.isInteger(data.sessions) &&
+    data.sessions >= 0 &&
+    Number.isInteger(data.minutes) &&
+    data.minutes >= 0
+  )
+    daily.value = data;
+} catch {}
+export const todayFocus = computed(() =>
+  daily.value.day === localDay(now.value)
+    ? daily.value
+    : { day: localDay(now.value), sessions: 0, minutes: 0 },
+);
+function completedFocus(t: number) {
+  const day = localDay(t);
+  const old =
+    daily.value.day === day ? daily.value : { day, sessions: 0, minutes: 0 };
+  daily.value = {
+    day,
+    sessions: old.sessions + 1,
+    minutes: old.minutes + focusPeriodMinutes,
+  };
+  try {
+    localStorage.setItem(focusKey, JSON.stringify(daily.value));
+  } catch {}
+}
+
 function signal() {
   if (timer.stop && timer.type === 0)
     window.dispatchEvent(new Event("sleep-audio"));
@@ -101,18 +147,10 @@ function signal() {
     locked.value ||
     recordMode.value ||
     !timer.remind ||
-    !audio ||
-    audio.state !== "running"
+    (timer.stop && phase.value === 0)
   )
     return;
-  const tone = audio.createOscillator(),
-    g = audio.createGain();
-  tone.frequency.value = 588;
-  g.gain.value = 0.035;
-  g.gain.exponentialRampToValueAtTime(0.0001, audio.currentTime + 0.8);
-  tone.connect(g).connect(audio.destination);
-  tone.start();
-  tone.stop(audio.currentTime + 0.9);
+  window.dispatchEvent(new Event("pure-timer-reminder"));
 }
 function tick() {
   const t = Date.now();
@@ -123,11 +161,19 @@ function tick() {
     return;
   }
   if (t >= end.value) {
+    // Count a completed focus period once (not sleep/stop timers, and no phantom
+    // extra cycles inferred from deeply suspended tabs).
+    if (
+      (phase.value === 0 && !timer.stop) ||
+      (phase.value === 2 && !resting.value)
+    )
+      completedFocus(end.value);
     if (phase.value === 2) {
       const cycle = 60000 * (prefs.minutes + timer.rest);
       end.value += Math.floor((t - end.value) / cycle) * cycle;
       while (t >= end.value) {
         resting.value = !resting.value;
+        if (!resting.value) focusPeriodMinutes = prefs.minutes;
         end.value += 60000 * (resting.value ? timer.rest : prefs.minutes);
       }
     } else {
@@ -156,15 +202,11 @@ export function focus(reset = false) {
     (!remaining.value && phase.value !== 1)
   ) {
     phase.value = timer.type;
+    focusPeriodMinutes = prefs.minutes;
     resting.value = false;
     remaining.value = phase.value === 1 ? 0 : prefs.minutes * 60;
   }
-  if (timer.remind) {
-    try {
-      audio ??= new AudioContext();
-      void audio.resume();
-    } catch {}
-  }
+  if (timer.remind) window.dispatchEvent(new Event("pure-timer-ready"));
   end.value =
     Date.now() + (phase.value === 1 ? -1 : 1) * (remaining.value || 0) * 1000;
   tick();
@@ -183,6 +225,12 @@ export const digits = computed(() => {
     ? pad(d.getHours()) + ":" + pad(d.getMinutes())
     : pad(Math.floor(t / 60)) + ":" + pad(t % 60);
 });
+// A sleep countdown fades the mix, not the user's saved volume setting.
+export const sleepLevel = computed(() =>
+  end.value && phase.value === 0 && timer.stop
+    ? Math.max(0, Math.min(1, (end.value - now.value) / 30000))
+    : 1,
+);
 export const timerText = computed(() =>
   remaining.value === null
     ? ""

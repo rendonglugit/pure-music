@@ -11,20 +11,37 @@ export const sounds = [
   "白噪声",
   "粉红噪声",
   "棕噪声",
+  "窗边细雨",
+  "远处海浪",
+  "山间风声",
+  "车厢低频",
 ];
 export const categories = [
-  { name: "自然", ids: [0, 1, 2, 3, 4, 5] },
-  { name: "室内", ids: [6, 7] },
+  { name: "自然", ids: [0, 1, 2, 3, 4, 5, 11, 12, 13] },
+  { name: "室内", ids: [6, 7, 14] },
   { name: "噪音", ids: [8, 9, 10] },
 ];
 const tau = 2 * Math.PI;
-export function landscapeAudio(ctx: AudioContext, kind: number) {
+export const originalSoundCount = 11;
+export function upgradeLevels(values: unknown, defaults: number[]) {
+  if (!Array.isArray(values)) return values;
+  return values.length === originalSoundCount
+    ? [...values, ...defaults.slice(originalSoundCount).map(() => 0.78)]
+    : values;
+}
+export function landscapeAudio(
+  ctx: AudioContext,
+  id: number,
+  variation = Math.floor(Math.random() * 2000000),
+) {
+  const kind = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 0, 1, 3, 7][id];
+  if (kind === undefined) throw new RangeError("Unknown background sound");
   const rate = 24000,
-    length = [24, 32, 24, 29, 31, 36, 23, 17, 11, 13, 15][kind];
+    length = [31, 43, 33, 39, 43, 47, 31, 21, 17, 19, 23, 37, 47, 43, 31][id];
   const frames = rate * length,
     overlap = rate / 2;
   const buffer = ctx.createBuffer(2, frames, rate);
-  let seed = 981 + kind;
+  let seed = 981 + id + (Math.abs(Math.floor(variation)) % 2000000);
   const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   for (let ear = 0; ear < 2; ear++) {
     const a = new Float32Array(frames + overlap);
@@ -47,17 +64,20 @@ export function landscapeAudio(ctx: AudioContext, kind: number) {
         case 0:
         case 5:
           a[i] =
-            (0.52 * bass + 0.19 * mid + 0.07 * high) *
+            (0.52 * bass +
+              (id === 11 ? 0.08 : 0.19) * mid +
+              (id === 11 ? 0.022 : 0.07) * high) *
             (0.86 + 0.09 * Math.cos(x * 3) + 0.05 * Math.sin(x * 13));
           break;
         case 1: {
-          const wave = x * 4 + 0.5 * Math.sin(x * 3) + ear * 0.13;
+          const wave =
+            x * (id === 12 ? 3 : 5) + 0.75 * Math.sin(x * 3) + ear * 0.13;
           const swell = (0.5 + 0.5 * Math.sin(wave)) ** 2,
             foam = (0.5 + 0.5 * Math.sin(wave - 0.95)) ** 4;
           a[i] =
             (bass - slow) * (0.28 + 1.45 * swell) +
-            mid * (0.05 + 0.32 * foam) +
-            high * 0.06 * foam;
+            mid * (0.05 + (id === 12 ? 0.12 : 0.32) * foam) +
+            high * (id === 12 ? 0.012 : 0.06) * foam;
           break;
         }
         case 2:
@@ -71,8 +91,8 @@ export function landscapeAudio(ctx: AudioContext, kind: number) {
             2;
           a[i] =
             (bass - slow) * (0.45 + gust) +
-            (0.03 + 0.24 * gust) * (mid - bass) +
-            0.035 * high * (1 + Math.sin(41 * x) * 0.35);
+            (0.03 + (id === 13 ? 0.1 : 0.24) * gust) * (mid - bass) +
+            (id === 13 ? 0.012 : 0.035) * high * (1 + Math.sin(41 * x) * 0.35);
           break;
         }
         case 4:
@@ -82,9 +102,12 @@ export function landscapeAudio(ctx: AudioContext, kind: number) {
           a[i] = 0.9 * (bass - slow) + 0.05 * mid;
           break;
         case 7: {
-          const blade = tau * 87 * t + 0.46 * Math.sin(2 * x);
+          const blade =
+            tau * (id === 14 ? 48 : 87) * t + 0.46 * Math.sin(2 * x);
           a[i] =
-            (0.72 * (bass - slow) + 0.15 * mid + 0.022 * high) *
+            (0.72 * (bass - slow) +
+              (id === 14 ? 0.065 : 0.15) * mid +
+              (id === 14 ? 0.008 : 0.022) * high) *
               (0.94 + 0.06 * Math.sin(blade)) +
             0.023 * Math.sin(blade) +
             0.009 * Math.sin(blade * 2);
@@ -128,7 +151,9 @@ export function landscapeAudio(ctx: AudioContext, kind: number) {
       for (let d = 0; d < length * [56, 11, 26, 0, 0, 69][kind]; d++) {
         const hz =
           kind === 2 ? 380 + random() ** 2 * 1200 : 850 + random() * 4000;
-        const amp = (0.01 + random() ** 4 * 0.085) * (kind === 1 ? 0.25 : 1);
+        const amp =
+          (0.01 + random() ** 4 * 0.085) *
+          (id === 11 ? 0.26 : id === 12 ? 0.09 : kind === 1 ? 0.25 : 1);
         event(
           random() * length,
           kind === 2 ? 0.09 + random() * 0.09 : 0.012 + 0.035 * random(),
@@ -141,7 +166,10 @@ export function landscapeAudio(ctx: AudioContext, kind: number) {
       }
     }
     if (kind === 5)
-      for (const at of [3, 21]) {
+      for (const at of [
+        length * (0.08 + random() * 0.22),
+        length * (0.54 + random() * 0.27),
+      ]) {
         let rumble = 0;
         event(at, 8, (u, t) => {
           rumble += 0.014 * (random() * 2 - 1 - rumble);
@@ -193,8 +221,8 @@ export function landscapeAudio(ctx: AudioContext, kind: number) {
     }
     const target = [
       0.082, 0.092, 0.075, 0.08, 0.062, 0.092, 0.087, 0.076, 0.044, 0.061,
-      0.094,
-    ][kind];
+      0.094, 0.062, 0.064, 0.066, 0.067,
+    ][id];
     const scale = target / Math.sqrt(energy / frames);
     for (let i = 0; i < frames; i++)
       dest[i] = 0.68 * Math.tanh((dest[i] * scale) / 0.68);

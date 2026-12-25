@@ -14,7 +14,7 @@ export function closeOutput() {
   popup?.close();
   popup = null;
   output.value = null;
-  recordMode.value = false;
+  recordMode.value = rolling.value;
 }
 export function openOutput() {
   closeOutput();
@@ -49,7 +49,7 @@ export function openOutput() {
       clearInterval(check);
       popup = null;
       output.value = null;
-      recordMode.value = false;
+      recordMode.value = rolling.value;
     }, 700);
   } catch {
     closeOutput();
@@ -100,12 +100,14 @@ window.addEventListener("track-playing", addCue);
 export function logToggle() {
   if (rolling.value) {
     rolling.value = false;
+    recordMode.value = !!output.value;
     return;
   }
   start = performance.now();
   last = -1;
   cues.value = [];
   rolling.value = true;
+  recordMode.value = true;
   if (playing.value) addCue();
 }
 const pad = (x: number) => String(x).padStart(2, "0");

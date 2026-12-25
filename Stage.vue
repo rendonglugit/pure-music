@@ -6,6 +6,7 @@ import Landscape from "./Landscape.vue";
 import { view as v, prefs, digits, date, remaining, end } from "./studio";
 defineProps<{
   vertical: boolean;
+  immersive?: boolean;
   playing: boolean;
   title: string;
   artist: string;
@@ -23,6 +24,7 @@ defineExpose({ canvas });
   <main
     :class="{
       vertical,
+      immersive,
       [theme.art === 'room'
         ? 'study'
         : theme.art === 'lake'
@@ -87,6 +89,30 @@ defineExpose({ canvas });
       </svg>
     </div>
     <div class="weather" v-if="v.art && v.motion && v.detail && !bg"></div>
+    <div
+      class="ambient-particles"
+      aria-hidden="true"
+      v-if="
+        v.art &&
+        v.motion &&
+        v.detail &&
+        prefs.scene &&
+        !bg &&
+        ['forest', 'cafe', 'night'].includes(theme.art)
+      "
+    >
+      <i
+        v-for="n in 12"
+        :key="n"
+        :style="{
+          '--x': 8 + ((n * 37) % 83) + '%',
+          '--y': 9 + ((n * 23) % 63) + '%',
+          '--delay': -n * 1.7 + 's',
+          '--duration': 14 + ((n * 7) % 11) + 's',
+          '--size': 1 + (n % 3) + 'px',
+        }"
+      ></i>
+    </div>
     <div v-show="v.disc" class="disc">
       <div class="spin" :class="{ playing }">
         <div
@@ -640,6 +666,72 @@ main.sunset .weather::after {
 @keyframes breathe {
   to {
     opacity: 0.12;
+  }
+}
+main.immersive {
+  width: 100vw;
+  height: 100dvh;
+  aspect-ratio: auto;
+}
+main.immersive canvas.land {
+  object-fit: cover;
+}
+.ambient-particles {
+  position: absolute;
+  inset: 0;
+  opacity: 0.72;
+  pointer-events: none;
+  overflow: hidden;
+}
+.ambient-particles i {
+  position: absolute;
+  left: var(--x);
+  top: var(--y);
+  height: var(--size);
+  width: var(--size);
+  border-radius: 50%;
+  background: #fff2bf;
+  opacity: 0;
+  animation: float-dust var(--duration) var(--delay) ease-in-out infinite;
+}
+main.cafe .ambient-particles {
+  inset: 32% 0 18%;
+  opacity: 0.5;
+}
+main.night .ambient-particles i {
+  background: #e3efff;
+  animation-name: soft-star;
+}
+main.forest .ambient-particles i {
+  background: #fffde4;
+}
+@keyframes float-dust {
+  0%,
+  100% {
+    transform: translate(0, 12px);
+    opacity: 0;
+  }
+  45% {
+    transform: translate(14px, -20px);
+    opacity: 0.55;
+  }
+  75% {
+    transform: translate(24px, -32px);
+    opacity: 0.12;
+  }
+}
+@keyframes soft-star {
+  0%,
+  100% {
+    opacity: 0.08;
+  }
+  50% {
+    opacity: 0.66;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ambient-particles {
+    display: none;
   }
 }
 </style>

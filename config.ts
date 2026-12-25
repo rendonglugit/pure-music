@@ -27,11 +27,12 @@ import {
   homeMessage,
 } from "./session";
 import { themes, tracks } from "./collection";
+import { upgradeLevels } from "./nature";
 
 // This whitelist never sees a File, track metadata or a blob URL.
 export function settings() {
   return {
-    version: 2,
+    version: 3,
     theme: themeId.value,
     scene: prefs.scene,
     portrait: prefs.vertical,
@@ -65,13 +66,21 @@ function keys(o: object, shape: object) {
 export function parseConfig(text: string) {
   if (text.length > 8192) throw Error();
   const raw = JSON.parse(text);
-  const s = (
-    raw?.version === 1 ? { ...raw, version: 2, output: 1, gentle: true } : raw
-  ) as ReturnType<typeof settings>;
   const shape = settings();
+  const legacy = raw?.version === 1 || raw?.version === 2;
+  const s = (
+    legacy
+      ? {
+          ...raw,
+          ...(raw.version === 1 ? { output: 1, gentle: true } : {}),
+          version: 3,
+          levels: upgradeLevels(raw.levels, shape.levels),
+        }
+      : raw
+  ) as ReturnType<typeof settings>;
   if (
     !keys(s, shape) ||
-    s.version !== 2 ||
+    s.version !== 3 ||
     !integer(s.theme, themes.length - 1) ||
     !integer(s.scene, 2) ||
     !bool(s.portrait) ||

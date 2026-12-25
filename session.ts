@@ -1,5 +1,6 @@
 import { computed, ref, watch } from "vue";
 import { themes, tracks } from "./collection";
+import { upgradeLevels } from "./nature";
 import {
   activeSounds,
   level,
@@ -9,6 +10,7 @@ import {
   sound,
   silence,
   playing,
+  starting,
   volume,
   loud,
   mode,
@@ -31,7 +33,7 @@ export const wanted = ref<number[]>([...themes[0].mix]),
 export const chosen = ref(0),
   sourceType = ref<"local" | "library">("library");
 export const hasSound = computed(
-  () => playing.value || activeSounds.value.length > 0,
+  () => starting.value || playing.value || activeSounds.value.length > 0,
 );
 export const resumePending = ref(true);
 export const homeMessage = ref("");
@@ -140,6 +142,7 @@ export function validMix(ids: number[]) {
 }
 try {
   const s = JSON.parse(localStorage.getItem(storageKey) || "null");
+  if (s) s.levels = upgradeLevels(s.levels, levels.value);
   if (
     s &&
     valid(s.theme, themes.length) &&
@@ -193,14 +196,36 @@ watch(playing, (on) => {
   }
 });
 export function background(i: number) {
-  if (resumePending.value && !playing.value) musicWanted.value = false;
+  // A paused mix is editable without unexpectedly starting sound.
+  if (!hasSound.value) {
+    resumePending.value = true;
+    if (i < 0) wanted.value = [];
+    else if (wanted.value.includes(i))
+      wanted.value = wanted.value.filter((id) => id !== i);
+    else if (wanted.value.length < 3 && valid(i, levels.value.length))
+      wanted.value = [...wanted.value, i];
+    return;
+  }
   resumePending.value = false;
   if (i < 0) silence();
   else sound(i);
   wanted.value = [...activeSounds.value];
 }
+export function ambientOnly() {
+  pauseMusic();
+  musicWanted.value = false;
+  resumePending.value = false;
+  const ids = wanted.value.length
+    ? wanted.value
+    : theme.value.mix.length
+      ? theme.value.mix
+      : [2];
+  for (const id of ids) if (!activeSounds.value.includes(id)) sound(id);
+  wanted.value = [...activeSounds.value];
+  if (activeSounds.value.length) homeMessage.value = "";
+}
 export function musicOnly() {
-  if (playing.value) {
+  if (playing.value || starting.value) {
     pauseMusic();
     musicWanted.value = false;
     return;
@@ -230,13 +255,15 @@ export function parkLocal() {
 export function forgetLocal() {
   parked.value = [];
 }
-export function pauseAll() {
+export function pauseAll(immediate = false) {
   if (hasSound.value) {
-    musicWanted.value = playing.value;
-    wanted.value = [...activeSounds.value];
+    musicWanted.value = playing.value || starting.value;
+    // A selected, paused mix is still a user's preference even if music
+    // alone was playing.
+    if (activeSounds.value.length) wanted.value = [...activeSounds.value];
   }
   pauseMusic();
-  silence();
+  silence(immediate);
   resumePending.value = true;
 }
 export function startAll() {
@@ -250,6 +277,8 @@ export function startAll() {
     else homeMessage.value = "请在音乐中重新导入本地歌单，或点选内置曲目";
   }
   for (const i of wanted.value) sound(i);
+  if (activeSounds.value.length && sourceType.value !== "local")
+    homeMessage.value = "";
   if (!musicWanted.value && !wanted.value.length)
     homeMessage.value = "请先选择音乐或背景音";
   resumePending.value = false;
@@ -258,7 +287,7 @@ window.addEventListener("pure-system-play", () => {
   if (!hasSound.value) startAll();
   else if (!playing.value) musicOnly();
 });
-window.addEventListener("pure-system-pause", pauseAll);
+window.addEventListener("pure-system-pause", () => pauseAll());
 export function visual(i: number, reset = false) {
   if (!valid(i, themes.length)) return;
   recentScenes.value = [i, ...recentScenes.value.filter((n) => n !== i)].slice(

@@ -11,7 +11,6 @@ import {
   Lock,
   ListMusic,
   Volume2,
-  AudioLines,
   Repeat2,
   X,
 } from "lucide-vue-next";
@@ -57,6 +56,7 @@ import {
   pickTrack,
   musicOnly,
   background,
+  ambientOnly,
   visual,
   launch,
   restoreDefaults,
@@ -108,7 +108,24 @@ function ready() {
   prepareLock(lock);
 }
 const menu = ref("");
-const entries = ["场景", "音乐", "背景音", "专注", "录制"];
+const entries = ["场景", "背景音", "专注"];
+const screenTall = ref(innerHeight > innerWidth);
+window.addEventListener("resize", () => {
+  screenTall.value = innerHeight > innerWidth;
+});
+const captureFrame = computed(
+  () =>
+    menu.value === "录制" ||
+    menu.value === "画面设置" ||
+    locked.value ||
+    !!count.value ||
+    safe.value ||
+    !!output.value ||
+    rolling.value,
+);
+const listeningVertical = computed(() =>
+  captureFrame.value ? prefs.vertical : screenTall.value,
+);
 function close() {
   menu.value = "";
   queue.value = panel.value = mixer.value = false;
@@ -118,7 +135,7 @@ function open(item: string) {
   close();
   message.value = "";
   menu.value = item;
-  panel.value = item === "场景";
+  panel.value = item === "画面设置";
   queue.value = item === "音乐";
   mixer.value = item === "背景音";
 }
@@ -145,11 +162,12 @@ async function copy(text: string) {
     copyNote.value = "请选中文本手动复制";
   }
 }
-window.addEventListener("sleep-audio", pauseAll);
+window.addEventListener("sleep-audio", () => pauseAll(true));
 import {
   editQueue,
   mode,
   activeSounds,
+  starting,
   sound,
   level,
   setLevel,
@@ -158,6 +176,9 @@ import {
   silence,
 } from "./player";
 import { categories, sounds } from "./nature";
+const selectedSounds = computed(() =>
+  !hasSound.value ? wanted.value : activeSounds.value,
+);
 const mixer = ref(false),
   category = ref(0);
 const panel = ref(false),
@@ -249,9 +270,21 @@ function receive(files: File[]) {
   wake();
   const pic = files.find((f) => f.type.startsWith("image/"));
   if (pic) void image(pic);
-  const audio = files.filter((f) => !f.type.startsWith("image/"));
-  if (audio.length) forgetLocal();
-  add(audio);
+  const audio = files.filter(
+    (f) =>
+      !f.type.startsWith("image/") &&
+      (f.type.startsWith("audio/") ||
+        ((!f.type || f.type === "application/octet-stream") &&
+          /\.(mp3|wav|ogg|oga|opus|m4a|aac|flac|weba|aiff|aif|wma)$/i.test(
+            f.name,
+          ))),
+  );
+  if (audio.length) {
+    forgetLocal();
+    add(audio);
+  }
+  if (files.some((f) => !f.type.startsWith("image/") && !audio.includes(f)))
+    error.value = "仅支持音频和图片文件，其他文件已忽略";
 }
 function input(e: Event) {
   const el = e.target as HTMLInputElement;
@@ -342,13 +375,14 @@ watch([() => prefs.scene, themeId], () => {
   >
     <Stage
       ref="stage"
-      :vertical="vertical"
+      :vertical="listeningVertical"
+      :immersive="!captureFrame"
       :playing="playing"
       :title="
-        current?.title ||
-        (!activeSounds.length && musicWanted && sourceType === 'library'
-          ? tracks[chosen].title
-          : '')
+        musicWanted
+          ? current?.title ||
+            (sourceType === 'library' ? tracks[chosen].title : '')
+          : ''
       "
       :artist="current?.artist || 'Kevin MacLeod'"
       :cover="current?.cover"
@@ -364,10 +398,10 @@ watch([() => prefs.scene, themeId], () => {
         :vertical="vertical"
         :playing="playing"
         :title="
-          current?.title ||
-          (!activeSounds.length && musicWanted && sourceType === 'library'
-            ? tracks[chosen].title
-            : '')
+          musicWanted
+            ? current?.title ||
+              (sourceType === 'library' ? tracks[chosen].title : '')
+            : ''
         "
         :artist="current?.artist || 'Kevin MacLeod'"
         :cover="current?.cover"
@@ -413,13 +447,22 @@ watch([() => prefs.scene, themeId], () => {
         @prepare="ready"
         @apply="apply"
         @full="full"
+        @edit="open('画面设置')"
       />
-      <aside class="settings" v-if="panel">
+      <aside v-if="menu === '场景'" class="scene-menu">
         <header>
-          场景 · {{ theme.name }}<button @click="backgroundOnly">纯背景</button
-          ><button title="关闭设置" @click="close"><X /></button>
+          选择氛围<button title="关闭场景" @click="close"><X /></button>
         </header>
         <SceneLibrary @choose="choose" @apply="restoreAtmosphere" />
+        <button @click="open('画面设置')">自定义画面与画幅</button>
+      </aside>
+      <aside class="settings" v-if="panel">
+        <header>
+          画面设置 · {{ theme.name
+          }}<button @click="backgroundOnly">纯背景</button
+          ><button title="关闭设置" @click="close"><X /></button>
+        </header>
+        <p>这里预览固定录制画幅。返回日常时画面自动铺满。</p>
         <div class="tabs">
           <button
             v-for="(name, i) in names"
@@ -486,7 +529,7 @@ watch([() => prefs.scene, themeId], () => {
           <button title="添加音乐" @click="music?.click()">
             <FolderPlus />导入音乐</button
           ><button @click="musicOnly">
-            {{ playing ? "暂停音乐" : "播放音乐" }}</button
+            {{ playing || starting ? "暂停音乐" : "播放音乐" }}</button
           ><button title="播放顺序" @click="mode = (mode + 1) % 4">
             {{ ["顺序", "循环", "单曲", "随机"][mode] }}
           </button>
@@ -596,11 +639,22 @@ watch([() => prefs.scene, themeId], () => {
       </div>
       <aside v-if="mixer" class="mixer" aria-label="背景音混音器">
         <header>
-          <strong>背景音 · 白噪音</strong
-          ><button @click="background(-1)" :disabled="!activeSounds.length">
+          <strong>声音空间</strong
+          ><button
+            @click="background(-1)"
+            :disabled="!activeSounds.length && !wanted.length"
+          >
             全部关闭</button
           ><button title="关闭背景音面板" @click="close"><X /></button>
         </header>
+        <div class="sound-choice">
+          <button :aria-pressed="!musicWanted" @click="ambientOnly">
+            只听背景音
+          </button>
+          <button :aria-pressed="playing || starting" @click="musicOnly">
+            {{ playing || starting ? "关闭音乐" : "加入音乐" }}
+          </button>
+        </div>
         <label class="master"
           >背景音总量<input
             type="range"
@@ -612,6 +666,16 @@ watch([() => prefs.scene, themeId], () => {
             @input="setLevel(Number(($event.target as HTMLInputElement).value))"
           />{{ Math.round(level * 100) }}%</label
         >
+        <div class="sound-choice" aria-label="背景音强度">
+          <button
+            v-for="(preset, i) in [0.22, 0.42, 0.72]"
+            :key="preset"
+            :aria-pressed="Math.abs(level - preset) < 0.01"
+            @click="setLevel(preset)"
+          >
+            {{ ["轻柔", "适中", "浓郁"][i] }}
+          </button>
+        </div>
         <div class="tabs">
           <button
             v-for="(group, i) in categories"
@@ -626,21 +690,24 @@ watch([() => prefs.scene, themeId], () => {
           <button
             v-for="id in categories[category].ids"
             :key="id"
-            :aria-pressed="activeSounds.includes(id)"
-            :disabled="activeSounds.length >= 3 && !activeSounds.includes(id)"
+            :aria-pressed="selectedSounds.includes(id)"
+            :disabled="
+              selectedSounds.length >= 3 && !selectedSounds.includes(id)
+            "
             @click="background(id)"
           >
-            <span>{{ activeSounds.includes(id) ? "✓" : "＋" }}</span>{{
+            <span>{{ selectedSounds.includes(id) ? "✓" : "＋" }}</span>{{
               sounds[id]
             }}
           </button>
         </div>
         <p>
-          原创合成 · 可叠加 {{ activeSounds.length }} / 3　{{
-            activeSounds.length === 3 ? "先关闭一种再添加" : ""
-          }}
+          原创合成 · {{ !hasSound ? "待播放" : "正在混合" }}
+          {{ selectedSounds.length }} / 3
+          {{ selectedSounds.length === 3 ? " · 先关闭一种再添加" : "" }}
+          {{ !hasSound ? " · 选择后点只听背景音或返回开始" : "" }}
         </p>
-        <div class="channel" v-for="id in activeSounds" :key="id">
+        <div class="channel" v-for="id in selectedSounds" :key="id">
           <label
             >{{ sounds[id]
             }}<input
@@ -669,9 +736,11 @@ watch([() => prefs.scene, themeId], () => {
             }}<span
               >{{
                 hasSound
-                  ? playing
-                    ? "音乐播放中"
-                    : "背景音播放中"
+                  ? starting
+                    ? "正在准备音乐"
+                    : playing
+                      ? "音乐播放中"
+                      : "背景音播放中"
                   : resumePending
                     ? "点按开始"
                     : "已暂停"
@@ -689,22 +758,6 @@ watch([() => prefs.scene, themeId], () => {
           </button>
         </div>
         <div class="quickbar" aria-label="快捷播放控制">
-          <button
-            title="上一首"
-            aria-label="上一首"
-            @click="advance(-1)"
-            :disabled="!current"
-          >
-            <SkipBack />
-          </button>
-          <button
-            title="下一首"
-            aria-label="下一首"
-            @click="advance(1)"
-            :disabled="!current"
-          >
-            <SkipForward />
-          </button>
           <label title="所有声音总音量"
             ><Volume2 /><input
               type="range"
@@ -717,39 +770,6 @@ watch([() => prefs.scene, themeId], () => {
                 setOutput(Number(($event.target as HTMLInputElement).value))
               "
           /></label>
-          <button
-            title="调整背景音"
-            aria-label="调整背景音"
-            @click="open('背景音')"
-            :class="{ on: activeSounds.length }"
-          >
-            <AudioLines /><span>{{ activeSounds.length || "音" }}</span>
-          </button>
-          <button
-            v-if="remaining !== null"
-            class="quick-timer"
-            @click="open('专注')"
-            title="专注计时"
-          >
-            {{ digits }}
-          </button>
-          <label class="quick-progress" v-if="current && duration > 0"
-            ><span>{{ fmt(position) }}</span
-            ><input
-              type="range"
-              min="0"
-              max="100"
-              step=".1"
-              :value="percent"
-              aria-label="快速播放进度"
-              @input="
-                seek(
-                  (Number(($event.target as HTMLInputElement).value) *
-                    duration) /
-                    100,
-                )
-              "
-          /></label>
         </div>
         <nav>
           <button v-for="item in entries" :key="item" @click="open(item)">
@@ -757,6 +777,10 @@ watch([() => prefs.scene, themeId], () => {
           </button>
         </nav>
         <div class="fast">
+          <button @click="open('音乐')" title="音乐歌单">
+            <ListMusic /><span>音乐</span>
+          </button>
+          <button @click="open('录制')" title="录制工作台">录制</button>
           <button v-if="safe" @click="safe = false">关闭安全区</button>
           <button v-if="rolling" @click="open('录制')">● 时间轴</button>
           <button @click="full" title="全屏 F"><Maximize /></button
@@ -1386,15 +1410,6 @@ summary {
 .quickbar label input {
   height: 44px;
 }
-.quickbar .quick-progress {
-  flex: 0 1 148px;
-  font-size: 11px;
-  min-width: 100px;
-}
-.quickbar .quick-timer {
-  font-variant-numeric: tabular-nums;
-  font-size: 12px;
-}
 @media (max-width: 560px) {
   .quickbar {
     width: min(100%, 330px);
@@ -1404,16 +1419,72 @@ summary {
     flex: 1;
     min-width: 58px;
   }
-  .quickbar .quick-progress {
-    flex: 0 0 100%;
-    height: 44px;
-    padding: 0 8px;
+}
+/* Calm listening dock, separate from creator controls. */
+.controls aside {
+  color-scheme: dark;
+  scrollbar-width: thin;
+  scrollbar-color: #71655d #191b24;
+}
+.controls aside::-webkit-scrollbar {
+  width: 7px;
+}
+.controls aside::-webkit-scrollbar-thumb {
+  background: #71655d;
+  border-radius: 12px;
+}
+.dock {
+  width: auto;
+  flex-direction: row;
+  max-width: min(100%, 800px);
+}
+.dock .quickbar {
+  width: auto;
+}
+.sound-choice {
+  display: grid !important;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+.controls .fast button {
+  font-size: 12px;
+  padding: 0 10px;
+}
+@media (min-width: 701px) {
+  .dock {
+    display: grid;
+    grid-template-columns: auto auto auto;
   }
-  .quickbar .quick-progress input {
-    height: 44px;
+  .dock small {
+    grid-column: 1 / -1;
+    justify-self: center;
   }
-  .quickbar .quick-progress span {
-    min-width: 38px;
+}
+@media (max-width: 700px) {
+  .dock {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .dock nav {
+    order: 4;
+  }
+  .dock small {
+    display: none;
+  }
+  .dock .quickbar {
+    flex: 0 1 105px;
+    padding: 5px;
+  }
+  .controls .fast {
+    gap: 5px;
+    padding: 6px;
+  }
+  .controls .fast button {
+    padding: 0 7px;
+  }
+  .controls .fast button span {
+    display: none;
   }
 }
 </style>

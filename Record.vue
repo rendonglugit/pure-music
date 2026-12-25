@@ -29,6 +29,7 @@ const emit = defineEmits<{
   close: [];
   prepare: [];
   full: [];
+  edit: [];
   apply: [s: ReturnType<typeof parseConfig>];
 }>();
 const importing = ref<HTMLInputElement>();
@@ -108,6 +109,7 @@ async function copy() {
         安全区</button
       ><button @click="emit('full')">全屏</button>
     </div>
+    <button @click="emit('edit')">编辑完整画面设置</button>
     <div class="layers">
       <button
         v-for="(label, k) in labels"
@@ -127,7 +129,9 @@ async function copy() {
         aria-label="实际混音峰值电平"
       ></meter
       ><strong>{{
-        Number.isFinite(db) ? db.toFixed(1) + " dBFS" : "未检测到声音"
+        Number.isFinite(db) && db >= -60
+          ? db.toFixed(1) + " dBFS"
+          : "未检测到声音"
       }}</strong>
     </div>
     <p>

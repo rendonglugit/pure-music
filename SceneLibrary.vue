@@ -16,6 +16,17 @@ import {
   type Atmosphere,
 } from "./favorites";
 import { sounds } from "./nature";
+import { now } from "./studio";
+const recommended = computed(() => {
+  const h = new Date(now.value).getHours();
+  return h >= 6 && h < 11
+    ? 2
+    : h >= 11 && h < 17
+      ? 4
+      : h >= 17 && h < 20
+        ? 0
+        : 5;
+});
 const emit = defineEmits<{
   choose: [i: number, play: boolean];
   apply: [a: Atmosphere];
@@ -36,6 +47,13 @@ function save() {
 }
 </script>
 <template>
+  <div class="time-recommend" v-if="recommended !== themeId">
+    <div>
+      <small>此刻推荐 · 本地时间</small
+      ><strong>{{ themes[recommended].name }}</strong>
+    </div>
+    <button @click="emit('choose', recommended, false)">只换画面</button>
+  </div>
   <div class="scene-tabs" role="group" aria-label="场景筛选">
     <button
       v-for="(t, i) in ['全部', '收藏', '最近', '我的氛围']"
@@ -110,8 +128,7 @@ function save() {
     <div class="saved-card" v-for="a in atmospheres" :key="a.id">
       <img :src="thumb(a.config.theme)" alt="" />
       <div class="saved-text">
-        <strong>{{ a.name }}</strong
-        ><small
+        <strong>{{ a.name }}</strong><small
           >{{ themes[a.config.theme].name }} ·
           {{ a.config.mix.map((i) => sounds[i]).join(" · ") || "无背景音"
           }}{{ a.timerOn ? " · 专注" : "" }}</small
@@ -294,5 +311,21 @@ function save() {
     grid-column: 3;
     grid-row: 1/3;
   }
+}
+.controls aside .time-recommend {
+  background: #27343b;
+  border: 1px solid #ffffff17;
+  border-radius: 16px;
+  padding: 10px;
+  gap: 8px;
+}
+.controls aside .time-recommend > div {
+  display: grid;
+  gap: 5px;
+}
+.time-recommend small {
+  color: #c6d4d4;
+  background: none;
+  padding: 0;
 }
 </style>

@@ -2,7 +2,7 @@ import { computed, ref, watch } from "vue";
 import { tracks, artist } from "./collection";
 import { parseBlob } from "music-metadata";
 import { landscapeAudio, sounds } from "./nature";
-import { locked, recordMode } from "./studio";
+import { locked, recordMode, sleepLevel } from "./studio";
 export const outputVolume = ref(1),
   gentleSwitch = ref(true);
 try {
@@ -31,6 +31,7 @@ const streams = new Map<
   { source: AudioBufferSourceNode; mix: GainNode }
 >();
 let ambient: GainNode;
+const retiring = new Set<() => void>();
 export function setLevel(value: number) {
   level.value = value;
   ambient?.gain.setTargetAtTime(value, context.currentTime, 0.045);
@@ -39,35 +40,63 @@ export function setTrackLevel(id: number, value: number) {
   levels.value[id] = value;
   streams.get(id)?.mix.gain.setTargetAtTime(value, context.currentTime, 0.045);
 }
-function stopSound(id: number) {
+function stopSound(id: number, immediate = false) {
   const node = streams.get(id);
   if (!node) return;
   const { source, mix } = node;
-  mix.gain.setTargetAtTime(0, context.currentTime, 0.045);
-  source.onended = () => {
+  if (immediate) {
+    mix.gain.cancelScheduledValues(context.currentTime);
+    mix.gain.setValueAtTime(0, context.currentTime);
+  } else mix.gain.setTargetAtTime(0, context.currentTime, 0.045);
+  const dispose = () => {
+    if (!retiring.delete(dispose)) return;
+    source.onended = null;
     source.disconnect();
     mix.disconnect();
-    source.buffer = null;
+    // The source is one-shot; dropping references lets its buffer be collected.
   };
-  source.stop(context.currentTime + 0.32);
+  retiring.add(dispose);
+  source.onended = dispose;
+  source.stop(context.currentTime + (immediate ? 0 : 0.32));
+  if (immediate) dispose();
+  while (retiring.size > 3) retiring.values().next().value?.();
   streams.delete(id);
   activeSounds.value = [...streams.keys()];
 }
-export function silence() {
-  for (const id of streams.keys()) stopSound(id);
+export function silence(immediate = false) {
+  for (const id of streams.keys()) stopSound(id, immediate);
+  if (immediate) for (const dispose of retiring) dispose();
 }
 export function sound(id: number) {
   if (streams.has(id)) return stopSound(id);
-  if (streams.size >= 3) return;
-  start();
+  if (
+    streams.size >= 3 ||
+    !Number.isInteger(id) ||
+    id < 0 ||
+    id >= sounds.length
+  )
+    return;
+  try {
+    start();
+  } catch {
+    error.value = "当前浏览器无法启动声音";
+    return;
+  }
   const source = context.createBufferSource(),
     mix = context.createGain();
-  source.buffer = landscapeAudio(context, id);
-  source.loop = true;
-  source.connect(mix).connect(ambient);
-  mix.gain.value = 0;
-  mix.gain.setTargetAtTime(levels.value[id], context.currentTime, 0.14);
-  source.start();
+  try {
+    source.buffer = landscapeAudio(context, id);
+    source.loop = true;
+    source.connect(mix).connect(ambient);
+    mix.gain.value = 0;
+    mix.gain.setTargetAtTime(levels.value[id], context.currentTime, 0.14);
+    source.start(0, Math.random() * source.buffer.duration);
+  } catch {
+    source.disconnect();
+    mix.disconnect();
+    error.value = "背景音无法加载，请减少混音后重试";
+    return;
+  }
   streams.set(id, { source, mix });
   activeSounds.value = [...streams.keys()];
 }
@@ -85,6 +114,7 @@ export const list = ref<Track[]>([]),
   index = ref(0),
   current = computed(() => list.value[index.value]),
   playing = ref(false),
+  starting = ref(false),
   position = ref(0),
   duration = ref(0),
   volume = ref(0.75),
@@ -92,12 +122,40 @@ export const list = ref<Track[]>([]),
 let context: AudioContext,
   analyser: AnalyserNode,
   master: GainNode,
-  outputGain: GainNode;
+  outputGain: GainNode,
+  sleepGain: GainNode,
+  limiter: DynamicsCompressorNode;
 const decks = [new Audio(), new Audio()];
 const deckGains = new Map<HTMLAudioElement, GainNode>();
 const prepared = new Map<HTMLAudioElement, Track>();
 const fadeTimers = new Map<HTMLAudioElement, number>();
 const canFade = () => gentleSwitch.value && !locked.value && !recordMode.value;
+let outgoing: HTMLAudioElement | undefined;
+let reminder: OscillatorNode | undefined;
+function finishOutgoing(preload = true) {
+  const old = outgoing;
+  outgoing = undefined;
+  if (!old) return;
+  cancelFade(old);
+  deckLevel(old, 0);
+  prepare(old, preload ? list.value[index.value + 1] : undefined);
+}
+watch(
+  [locked, recordMode, gentleSwitch],
+  () => {
+    if (locked.value || recordMode.value) {
+      if (reminder) {
+        reminder.stop();
+        reminder = undefined;
+      }
+    }
+    if (!canFade()) {
+      finishOutgoing();
+      deckLevel(decks[active], 1);
+    }
+  },
+  { flush: "sync" },
+);
 function cancelFade(a: HTMLAudioElement) {
   window.clearTimeout(fadeTimers.get(a));
   fadeTimers.delete(a);
@@ -139,14 +197,17 @@ function start() {
     ambient.gain.value = level.value;
     outputGain = context.createGain();
     outputGain.gain.value = outputVolume.value;
-    const limiter = context.createDynamicsCompressor();
+    sleepGain = context.createGain();
+    sleepGain.gain.value = sleepLevel.value;
+    limiter = context.createDynamicsCompressor();
     limiter.threshold.value = -4;
     limiter.knee.value = 4;
     limiter.ratio.value = 18;
     limiter.attack.value = 0.002;
     limiter.release.value = 0.17;
-    ambient.connect(limiter);
+    ambient.connect(sleepGain);
     master
+      .connect(sleepGain)
       .connect(limiter)
       .connect(outputGain)
       .connect(analyser)
@@ -157,8 +218,51 @@ function start() {
       context.createMediaElementSource(a).connect(g).connect(master);
     });
   }
-  void context.resume();
+  void context.resume().catch(() => {
+    error.value = "声音无法启动，请再次点击播放";
+  });
 }
+// Timer reminders pass through the same limiter and global output gain.
+window.addEventListener("pure-timer-ready", () => {
+  try {
+    start();
+  } catch {
+    /* A timer can run without audio support. */
+  }
+});
+window.addEventListener("pure-timer-reminder", () => {
+  if (
+    !context ||
+    context.state !== "running" ||
+    locked.value ||
+    recordMode.value ||
+    !outputVolume.value
+  )
+    return;
+  const tone = context.createOscillator(),
+    gain = context.createGain();
+  tone.frequency.value = 588;
+  gain.gain.setValueAtTime(0.035, context.currentTime);
+  gain.gain.exponentialRampToValueAtTime(0.0001, context.currentTime + 0.8);
+  tone.connect(gain).connect(limiter);
+  if (reminder) reminder.stop();
+  reminder = tone;
+  tone.onended = () => {
+    if (reminder === tone) reminder = undefined;
+    tone.disconnect();
+    gain.disconnect();
+  };
+  tone.start();
+  tone.stop(context.currentTime + 0.9);
+});
+watch(
+  sleepLevel,
+  (value) => {
+    if (sleepGain)
+      sleepGain.gain.setTargetAtTime(value, context.currentTime, 0.15);
+  },
+  { flush: "post" },
+);
 export function loud(v: number) {
   volume.value = Math.max(0, Math.min(1, v));
   if (master)
@@ -175,8 +279,7 @@ export function setOutput(v: number) {
 }
 const meterBuffer = new Float32Array(4096);
 export function peakDb() {
-  if (!analyser || (!playing.value && !activeSounds.value.length))
-    return -Infinity;
+  if (!analyser) return -Infinity;
   analyser.getFloatTimeDomainData(meterBuffer);
   let peak = 0;
   for (const s of meterBuffer) peak = Math.max(peak, Math.abs(s));
@@ -215,7 +318,7 @@ export function add(files: File[]) {
       artist: "本地音乐",
     });
   if (first) select(0);
-  else prepare(decks[1 - active], list.value[index.value + 1]);
+  else if (!outgoing) prepare(decks[1 - active], list.value[index.value + 1]);
   void (async () => {
     for (const t of list.value.slice(offset)) {
       try {
@@ -235,14 +338,22 @@ export function add(files: File[]) {
   })();
 }
 async function play() {
-  start();
+  try {
+    start();
+  } catch {
+    error.value = "当前浏览器无法启动声音";
+    return;
+  }
+  starting.value = true;
   const token = ++version;
   const a = decks[active];
   if (a.paused) deckLevel(a, canFade() ? 0 : 1);
   try {
-    await decks[active].play();
+    await a.play();
   } catch (e) {
     if (token !== version || !current.value) return;
+    starting.value = false;
+    finishOutgoing();
     if (e instanceof DOMException && e.name === "NotAllowedError") {
       error.value = "请点击播放以允许音频";
       return;
@@ -250,10 +361,14 @@ async function play() {
     current.value.bad = true;
     error.value = "无法播放 · " + current.value.title;
     advance(1, true);
+  } finally {
+    if (token === version) starting.value = false;
   }
 }
 export function pauseMusic() {
   version++;
+  starting.value = false;
+  finishOutgoing(false);
   decks.forEach((a) => {
     cancelFade(a);
     a.pause();
@@ -273,6 +388,7 @@ export function select(i: number) {
   if (!t) return;
   version++;
   playId.value++;
+  finishOutgoing(false);
   const old = decks[active];
   const fading = canFade() && !!context && !old.paused && !old.ended;
   const successor = decks[1 - active];
@@ -314,7 +430,21 @@ export function select(i: number) {
   };
   a.onplaying = () => {
     if (a.paused || a !== decks[active]) return;
+    if (outgoing) {
+      const previous = outgoing;
+      if (canFade()) {
+        cancelFade(previous);
+        deckLevel(previous, 0, 0.55);
+        fadeTimers.set(
+          previous,
+          window.setTimeout(() => {
+            if (outgoing === previous) finishOutgoing();
+          }, 600),
+        );
+      } else finishOutgoing();
+    }
     deckLevel(a, 1, canFade() ? 0.65 : 0);
+    starting.value = false;
     window.dispatchEvent(new CustomEvent("track-playing", { detail: t }));
     playing.value = true;
     t.bad = false;
@@ -338,13 +468,13 @@ export function select(i: number) {
     }
   };
   if (fading) {
-    deckLevel(old, 0, 0.55);
+    // Keep the old deck until the successor really starts, or stop it on timeout.
+    outgoing = old;
     fadeTimers.set(
       old,
       window.setTimeout(() => {
-        fadeTimers.delete(old);
-        if (old !== decks[active]) prepare(old, list.value[index.value + 1]);
-      }, 600),
+        if (outgoing === old) finishOutgoing();
+      }, 3000),
     );
   } else prepare(old, list.value[i + 1]);
   void play();
@@ -371,6 +501,8 @@ export function advance(dir: number, auto = false) {
 }
 export function clear() {
   version++;
+  starting.value = false;
+  finishOutgoing(false);
   for (const a of decks) {
     cancelFade(a);
     deckLevel(a, 1);
@@ -501,11 +633,12 @@ export function editQueue(i: number, move: boolean) {
       select(Math.min(i, list.value.length - 1));
       if (!resume) {
         version++;
+        starting.value = false;
         decks[active].pause();
       }
       return;
     }
     if (i < index.value) index.value--;
   }
-  prepare(decks[1 - active], list.value[index.value + 1]);
+  if (!outgoing) prepare(decks[1 - active], list.value[index.value + 1]);
 }

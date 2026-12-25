@@ -11,6 +11,8 @@ import {
   awake,
   wakeNote,
   timerText,
+  todayFocus,
+  toggleReminder,
 } from "./studio";
 function quick(n: number) {
   wall();
@@ -23,6 +25,10 @@ function quick(n: number) {
   <div class="readout">
     {{ digits }} <span>{{ timerText || "当地时间" }}</span>
   </div>
+  <p>
+    今日专注 · {{ todayFocus.sessions }} 次 /
+    {{ todayFocus.minutes }} 分钟（仅本机）
+  </p>
   <div class="tabs">
     <button
       v-for="(t, i) in ['倒计时', '正计时', '番茄循环']"
@@ -58,8 +64,9 @@ function quick(n: number) {
   /></label>
   <div>
     <button class="primary" @click="focus()">
-      {{ end ? "暂停计时" : remaining ? "继续计时" : "开始计时" }}</button
-    ><button @click="focus(true)">重计</button
+      {{
+        end ? "暂停计时" : remaining ? "继续计时" : "开始计时"
+      }}</button><button @click="focus(true)">重计</button
     ><button @click="wall">时钟</button>
   </div>
   <button
@@ -67,15 +74,17 @@ function quick(n: number) {
     :aria-pressed="timer.stop"
     @click="timer.stop = !timer.stop"
   >
-    到时{{ timer.stop ? "暂停所有音乐和背景音" : "仅停止计时，声音继续" }}
+    到时{{
+      timer.stop ? "最后 30 秒渐弱并暂停全部声音" : "仅停止计时，声音继续"
+    }}
   </button>
   <p v-if="timer.type === 2">专注与休息交替循环，音乐持续。点时钟结束循环。</p>
   <button
     v-if="timer.type !== 1"
     :aria-pressed="timer.remind"
-    @click="timer.remind = !timer.remind"
+    @click="toggleReminder"
   >
-    结束提示音 · {{ timer.remind ? "开" : "关" }}（锁定时静音）
+    结束提示音 · {{ timer.remind ? "开" : "关" }}（睡眠停止或录制时静音）
   </button>
   <button :aria-pressed="awake" @click="keepAwake">
     保持屏幕常亮 · {{ awake ? "开" : "关" }}
