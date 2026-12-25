@@ -1,4 +1,4 @@
-import { computed, ref, watch } from "vue";
+import { computed, reactive, ref, watch } from "vue";
 import { tracks, artist } from "./collection";
 import { parseBlob } from "music-metadata";
 import { sounds } from "./nature";
@@ -28,7 +28,9 @@ export const mode = ref(0),
   levels = ref(sounds.map(() => 0.78)),
   activeSounds = ref<number[]>([]);
 const streams = new Map<number, Soundscape>();
-const streamStates = new Map<number, "preparing" | "evolving" | "loop">();
+export const streamStates = reactive(
+  new Map<number, "preparing" | "evolving" | "loop">(),
+);
 let ambient: GainNode;
 const retiring = new Set<Soundscape>();
 export const soundscapeMode = ref<"preparing" | "evolving" | "loop">(
@@ -50,7 +52,7 @@ export function setTrackLevel(id: number, value: number) {
   levels.value[id] = value;
   streams.get(id)?.mix.gain.setTargetAtTime(value, context.currentTime, 0.045);
 }
-function stopSound(id: number, immediate = false) {
+export function stopSound(id: number, immediate = false) {
   const stream = streams.get(id);
   if (!stream) return;
   streams.delete(id);
@@ -72,8 +74,8 @@ export function silence(immediate = false) {
     retiring.clear();
   }
 }
-export function sound(id: number) {
-  if (streams.has(id)) return stopSound(id);
+export function startSound(id: number) {
+  if (streams.has(id)) return;
   if (
     streams.size >= 3 ||
     !Number.isInteger(id) ||

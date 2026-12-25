@@ -57,6 +57,11 @@ import {
   musicOnly,
   background,
   ambientOnly,
+  toggleBackground,
+  retryBackground,
+  backgroundWanted,
+  mixPresets,
+  applyMixPreset,
   visual,
   launch,
   restoreDefaults,
@@ -169,17 +174,34 @@ import {
   activeSounds,
   starting,
   soundscapeMode,
-  sound,
+  streamStates,
   level,
   setLevel,
   levels,
   setTrackLevel,
-  silence,
 } from "./player";
 import { categories, sounds } from "./nature";
-const selectedSounds = computed(() =>
-  !hasSound.value ? wanted.value : activeSounds.value,
+const selectedSounds = wanted;
+const readySoundCount = computed(
+  () =>
+    activeSounds.value.filter((id) => {
+      const state = streamStates.get(id);
+      return state === "evolving" || state === "loop";
+    }).length,
 );
+function layerStatus(id: number) {
+  const state = streamStates.get(id);
+  if (state === "preparing") return "准备中";
+  if (
+    state &&
+    (outputVolume.value === 0 || level.value === 0 || levels.value[id] === 0)
+  )
+    return "静音";
+  if (state === "loop") return "兼容循环";
+  if (state === "evolving") return "播放中";
+  if (resumePending.value || !backgroundWanted.value) return "待播放";
+  return "待重试";
+}
 const mixer = ref(false),
   category = ref(0);
 const panel = ref(false),
@@ -646,17 +668,101 @@ watch([() => prefs.scene, themeId], () => {
             @click="background(-1)"
             :disabled="!activeSounds.length && !wanted.length"
           >
-            全部关闭</button
+            清空背景音</button
           ><button title="关闭背景音面板" @click="close"><X /></button>
         </header>
-        <div class="sound-choice">
-          <button :aria-pressed="!musicWanted" @click="ambientOnly">
-            只听背景音
-          </button>
-          <button :aria-pressed="playing || starting" @click="musicOnly">
-            {{ playing || starting ? "关闭音乐" : "加入音乐" }}
+        <div class="mix-background-head">
+          <div class="mix-background-status">
+            <strong>背景音 · {{ selectedSounds.length }} 路已选</strong>
+            <small aria-live="polite"
+              >{{ readySoundCount }} 路就绪{{
+                activeSounds.length > readySoundCount
+                  ? " · " +
+                    (activeSounds.length - readySoundCount) +
+                    " 路准备中"
+                  : ""
+              }}{{
+                !activeSounds.length && selectedSounds.length ? " · 待播放" : ""
+              }}</small
+            >
+          </div>
+          <button
+            class="primary"
+            @click="toggleBackground"
+            :aria-pressed="!!activeSounds.length"
+          >
+            {{ activeSounds.length ? "暂停背景音" : "播放背景音" }}
           </button>
         </div>
+        <div class="mix-music-pane">
+          <div class="mix-track-name">
+            <div>
+              <strong
+                ><span
+                  >音乐 ·
+                  {{
+                    current?.title ||
+                    (sourceType === "local"
+                      ? "本地歌单待导入"
+                      : tracks[chosen].title)
+                  }}</span
+                ></strong
+              >
+              <small>{{
+                starting
+                  ? "正在加载"
+                  : playing
+                    ? !volume || !outputVolume
+                      ? "音乐已静音"
+                      : "播放中"
+                    : "未播放"
+              }}</small>
+            </div>
+            <button title="管理音乐歌单" @click="open('音乐')">歌单</button>
+          </div>
+          <div class="sound-choice">
+            <button :aria-pressed="playing || starting" @click="musicOnly">
+              {{ playing || starting ? "暂停音乐" : "加入音乐" }}
+            </button>
+            <button
+              @click="ambientOnly"
+              :aria-pressed="!musicWanted && !!activeSounds.length"
+            >
+              只听背景音
+            </button>
+          </div>
+          <label
+            >音乐音量<input
+              type="range"
+              aria-label="混音音乐音量"
+              min="0"
+              max="1"
+              step=".01"
+              :value="volume"
+              @input="loud(Number(($event.target as HTMLInputElement).value))"
+            />
+            {{ Math.round(volume * 100) }}%</label
+          >
+        </div>
+        <label class="master"
+          >总音量<input
+            type="range"
+            aria-label="混音全局音量"
+            min="0"
+            max="1"
+            step=".01"
+            :value="outputVolume"
+            @input="
+              setOutput(Number(($event.target as HTMLInputElement).value))
+            "
+          />
+          {{ Math.round(outputVolume * 100) }}%</label
+        >
+        <p v-if="!outputVolume || !level" role="status">
+          {{
+            !outputVolume ? "总音量已静音" : "背景音总量已静音"
+          }}，提高相应音量即可听到声音。
+        </p>
         <label class="master"
           >背景音总量<input
             type="range"
@@ -678,6 +784,18 @@ watch([() => prefs.scene, themeId], () => {
             {{ ["轻柔", "适中", "浓郁"][i] }}
           </button>
         </div>
+        <details class="mix-presets">
+          <summary>快速混音 · 保留音乐、场景和计时</summary>
+          <div class="mix-preset-grid">
+            <button
+              v-for="(preset, i) in mixPresets"
+              :key="preset.name"
+              @click="applyMixPreset(i)"
+            >
+              {{ preset.name }}
+            </button>
+          </div>
+        </details>
         <div class="tabs">
           <button
             v-for="(group, i) in categories"
@@ -706,24 +824,34 @@ watch([() => prefs.scene, themeId], () => {
         <p>
           原创合成 ·
           {{
-            !hasSound
-              ? "待播放"
-              : !activeSounds.length
-                ? "未开启背景音"
-                : soundscapeMode === "preparing"
-                  ? "准备背景音"
-                  : soundscapeMode === "loop"
-                    ? "兼容循环"
-                    : "长听渐变"
+            !selectedSounds.length
+              ? "未选择"
+              : !backgroundWanted
+                ? "已暂停"
+                : resumePending && !hasSound
+                  ? "待播放"
+                  : !activeSounds.length
+                    ? "待启动"
+                    : soundscapeMode === "preparing"
+                      ? "准备背景音"
+                      : soundscapeMode === "loop"
+                        ? "兼容循环"
+                        : "长听渐变"
           }}
           {{ selectedSounds.length }} / 3
           {{ selectedSounds.length === 3 ? " · 先关闭一种再添加" : "" }}
-          {{ !hasSound ? " · 选择后点只听背景音或返回开始" : "" }}
+          {{
+            resumePending && !hasSound
+              ? " · 先选声音，再点播放背景音"
+              : " · 新增音源即时加入，独立调节"
+          }}
         </p>
         <div class="channel" v-for="id in selectedSounds" :key="id">
           <label
-            >{{ sounds[id]
-            }}<input
+            ><span class="channel-name"
+              >{{ sounds[id] }}<small>{{ layerStatus(id) }}</small></span
+            >
+            <input
               type="range"
               :aria-label="sounds[id] + '音量'"
               min="0"
@@ -736,7 +864,15 @@ watch([() => prefs.scene, themeId], () => {
                   Number(($event.target as HTMLInputElement).value),
                 )
               "
-          /></label>
+            />
+          </label>
+          <button
+            v-if="layerStatus(id) === '待重试'"
+            @click="retryBackground"
+            :title="'重试' + sounds[id]"
+          >
+            重试
+          </button>
           <button :title="'关闭' + sounds[id]" @click="background(id)">
             <X />
           </button>
@@ -753,10 +889,12 @@ watch([() => prefs.scene, themeId], () => {
                     ? "正在准备音乐"
                     : playing
                       ? "音乐播放中"
-                      : "背景音播放中"
+                      : readySoundCount
+                        ? "背景音播放中"
+                        : "背景音准备中"
                   : resumePending
                     ? "点按开始"
-                    : "已暂停"
+                    : "待加入声音"
               }}{{
                 activeSounds.length
                   ? " · " + activeSounds.length + " 路背景音"
@@ -1499,5 +1637,79 @@ summary {
   .controls .fast button span {
     display: none;
   }
+}
+.controls aside .mix-music-pane {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 7px;
+  padding: 10px;
+  background: #ffffff07;
+  border: 1px solid #ffffff12;
+  border-radius: 16px;
+}
+.controls aside .mix-track-name {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+.controls aside .mix-track-name > div {
+  display: grid;
+  grid-template-columns: 1fr;
+  min-width: 0;
+  gap: 4px;
+}
+.mix-track-name span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+  color: #e8e1d5;
+  font-size: 12px;
+}
+.mix-track-name small,
+.channel-name small {
+  display: block;
+  padding: 0;
+  text-align: left;
+  background: none;
+  color: #c2c9c4;
+  font-size: 11px;
+}
+.mix-background-head {
+  gap: 8px;
+}
+.mix-background-head strong {
+  font-size: 13px;
+  font-weight: 500;
+}
+.controls aside .mix-background-status {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 4px;
+  min-width: 0;
+}
+.mix-background-status small {
+  font-size: 11px;
+  color: #c2c9c4;
+  background: none;
+  padding: 0;
+  text-align: left;
+}
+.controls aside .mix-preset-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+.mix-presets {
+  background: #ffffff07;
+  border-radius: 12px;
+  padding: 0 8px 6px;
+}
+.channel-name {
+  display: block;
+  min-width: 0;
+}
+.channel-name small {
+  margin-top: 4px;
 }
 </style>

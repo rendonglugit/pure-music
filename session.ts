@@ -7,9 +7,11 @@ import {
   levels,
   setLevel,
   setTrackLevel,
-  sound,
+  startSound,
+  stopSound,
   silence,
   playing,
+  error,
   starting,
   volume,
   loud,
@@ -29,7 +31,8 @@ import { prefs, view, focus, wall, timer, remaining } from "./studio";
 export const themeId = ref(0),
   theme = computed(() => themes[themeId.value]);
 export const wanted = ref<number[]>([...themes[0].mix]),
-  musicWanted = ref(true);
+  musicWanted = ref(true),
+  backgroundWanted = ref(true);
 export const chosen = ref(0),
   sourceType = ref<"local" | "library">("library");
 export const hasSound = computed(
@@ -57,6 +60,7 @@ function remember() {
         source: sourceType.value,
         mode: mode.value,
         musicWanted: musicWanted.value,
+        backgroundWanted: backgroundWanted.value,
       }),
     );
   } catch {}
@@ -165,6 +169,7 @@ try {
       homeMessage.value = "本地歌单需重新选择文件";
     }
     musicWanted.value = s.musicWanted !== false;
+    backgroundWanted.value = s.backgroundWanted !== false;
   } else mode.value = 1;
 } catch {}
 watch(
@@ -178,6 +183,7 @@ watch(
     sourceType,
     mode,
     musicWanted,
+    backgroundWanted,
   ],
   remember,
   { deep: true },
@@ -189,40 +195,70 @@ watch(current, (t) => {
     homeMessage.value = "";
   }
 });
-watch(playing, (on) => {
-  if (on) {
+// Selection, independent channel intent, and actual playback are separate.
+function syncBackground() {
+  if (resumePending.value || !backgroundWanted.value) {
+    silence();
+    return;
+  }
+  for (const id of [...activeSounds.value])
+    if (!wanted.value.includes(id)) stopSound(id);
+  for (const id of wanted.value)
+    if (!activeSounds.value.includes(id)) startSound(id);
+}
+watch([starting, playing], ([loading, on]) => {
+  if (loading || on) {
     musicWanted.value = true;
     resumePending.value = false;
+    syncBackground();
   }
 });
 export function background(i: number) {
-  // A paused mix is editable without unexpectedly starting sound.
-  if (!hasSound.value) {
-    resumePending.value = true;
-    if (i < 0) wanted.value = [];
-    else if (wanted.value.includes(i))
-      wanted.value = wanted.value.filter((id) => id !== i);
-    else if (wanted.value.length < 3 && valid(i, levels.value.length))
-      wanted.value = [...wanted.value, i];
+  if (i < 0) wanted.value = [];
+  else if (wanted.value.includes(i))
+    wanted.value = wanted.value.filter((id) => id !== i);
+  else if (wanted.value.length < 3 && valid(i, levels.value.length)) {
+    wanted.value = [...wanted.value, i];
+    // A deliberate addition while a listening session is live enables the mix,
+    // including after the last active layer was removed. A globally paused page
+    // stays silent until the user starts a channel.
+    backgroundWanted.value = true;
+  }
+  if (playing.value || starting.value) resumePending.value = false;
+  syncBackground();
+}
+function ensureBackgroundSelection() {
+  if (!wanted.value.length)
+    wanted.value = theme.value.mix.length ? [...theme.value.mix] : [2];
+}
+export function toggleBackground() {
+  if (activeSounds.value.length) {
+    backgroundWanted.value = false;
+    silence();
     return;
   }
+  // Starting the background channel is independent: don't start/restart music.
+  if (resumePending.value && !playing.value && !starting.value)
+    musicWanted.value = false;
+  ensureBackgroundSelection();
+  backgroundWanted.value = true;
   resumePending.value = false;
-  if (i < 0) silence();
-  else sound(i);
-  wanted.value = [...activeSounds.value];
+  syncBackground();
+  homeMessage.value = "";
+}
+export function retryBackground() {
+  backgroundWanted.value = true;
+  resumePending.value = false;
+  syncBackground();
 }
 export function ambientOnly() {
   pauseMusic();
   musicWanted.value = false;
+  backgroundWanted.value = true;
   resumePending.value = false;
-  const ids = wanted.value.length
-    ? wanted.value
-    : theme.value.mix.length
-      ? theme.value.mix
-      : [2];
-  for (const id of ids) if (!activeSounds.value.includes(id)) sound(id);
-  wanted.value = [...activeSounds.value];
-  if (activeSounds.value.length) homeMessage.value = "";
+  ensureBackgroundSelection();
+  syncBackground();
+  homeMessage.value = "";
 }
 export function musicOnly() {
   if (playing.value || starting.value) {
@@ -230,13 +266,18 @@ export function musicOnly() {
     musicWanted.value = false;
     return;
   }
+  if (!current.value && sourceType.value === "local") {
+    error.value = "请重新导入本地歌单，或在歌单中选择内置音乐";
+    return;
+  }
+  musicWanted.value = true;
+  resumePending.value = false;
   if (current.value) toggle();
   else {
     sourceType.value = "library";
     library(chosen.value);
   }
-  musicWanted.value = true;
-  resumePending.value = false;
+  syncBackground();
 }
 export function pickTrack(i: number) {
   sourceType.value = "library";
@@ -245,6 +286,7 @@ export function pickTrack(i: number) {
   resumePending.value = false;
   if (current.value?.builtin === undefined && list.value.length) parkLocal();
   library(i);
+  syncBackground();
 }
 // Keep local File references in this tab only. Album art is parsed again after switching back.
 const parked = ref<File[]>([]);
@@ -256,36 +298,34 @@ export function forgetLocal() {
   parked.value = [];
 }
 export function pauseAll(immediate = false) {
-  if (hasSound.value) {
-    musicWanted.value = playing.value || starting.value;
-    // A selected, paused mix is still a user's preference even if music
-    // alone was playing.
-    if (activeSounds.value.length) wanted.value = [...activeSounds.value];
-  }
+  // Pause is not a mutation of the chosen sources, mute preference or playlist.
+  resumePending.value = true;
   pauseMusic();
   silence(immediate);
-  resumePending.value = true;
 }
 export function startAll() {
   if (hasSound.value) {
     pauseAll();
     return;
   }
+  if (!musicWanted.value && wanted.value.length) backgroundWanted.value = true;
+  resumePending.value = false;
   if (musicWanted.value) {
     if (current.value) toggle();
     else if (sourceType.value === "library") library(chosen.value);
     else homeMessage.value = "请在音乐中重新导入本地歌单，或点选内置曲目";
   }
-  for (const i of wanted.value) sound(i);
+  syncBackground();
   if (activeSounds.value.length && sourceType.value !== "local")
     homeMessage.value = "";
-  if (!musicWanted.value && !wanted.value.length)
+  if (!musicWanted.value && !wanted.value.length) {
+    resumePending.value = true;
     homeMessage.value = "请先选择音乐或背景音";
-  resumePending.value = false;
+  }
 }
 window.addEventListener("pure-system-play", () => {
   if (!hasSound.value) startAll();
-  else if (!playing.value) musicOnly();
+  else if (!playing.value && !starting.value) musicOnly();
 });
 window.addEventListener("pure-system-pause", () => pauseAll());
 export function visual(i: number, reset = false) {
@@ -351,22 +391,36 @@ export const studyPresets = [
     desc: "远处虫鸣 · 棕噪声",
   },
 ];
+export const mixPresets = [
+  { name: "细雨阅读", mix: [11, 9], gains: [0.8, 0.42], master: 0.4 },
+  { name: "森林清醒", mix: [2, 13], gains: [0.72, 0.48], master: 0.4 },
+  { name: "海边放松", mix: [12, 10], gains: [0.75, 0.3], master: 0.39 },
+  { name: "深夜安静", mix: [4, 10], gains: [0.36, 0.55], master: 0.34 },
+];
+export function applyMixPreset(i: number) {
+  const preset = mixPresets[i];
+  if (!preset) return;
+  wanted.value = [...preset.mix];
+  backgroundWanted.value = true;
+  setLevel(preset.master);
+  preset.mix.forEach((id, n) => setTrackLevel(id, preset.gains[n]));
+  if (playing.value || starting.value) resumePending.value = false;
+  syncBackground();
+}
 export function startStudyPreset(i: number) {
   const preset = studyPresets[i];
   if (!preset) return;
   pauseMusic();
-  silence(true);
   visual(preset.scene, true);
   view.value.clock = true;
   view.value.wave = false;
   musicWanted.value = false;
+  backgroundWanted.value = true;
   resumePending.value = false;
   setLevel(preset.master);
-  preset.mix.forEach((id, n) => {
-    setTrackLevel(id, preset.gains[n]);
-    sound(id);
-  });
+  preset.mix.forEach((id, n) => setTrackLevel(id, preset.gains[n]));
   wanted.value = [...preset.mix];
+  syncBackground();
   wall();
   timer.type = 0;
   timer.stop = false;
@@ -378,13 +432,12 @@ export function startStudyPreset(i: number) {
 export function launch(i: number) {
   visual(i, true);
   const t = theme.value;
-  silence();
+  backgroundWanted.value = true;
+  resumePending.value = false;
   setLevel(0.36);
-  for (const id of t.mix) {
-    setTrackLevel(id, 0.66);
-    sound(id);
-  }
+  for (const id of t.mix) setTrackLevel(id, 0.66);
   wanted.value = [...t.mix];
+  syncBackground();
   mode.value = 1;
   pickTrack(t.track);
   wall();
@@ -410,6 +463,7 @@ export function restoreDefaults() {
   chosen.value = 0;
   mode.value = 1;
   musicWanted.value = true;
+  backgroundWanted.value = true;
   wanted.value = [2];
   levels.value.forEach((_, i) => setTrackLevel(i, 0.78));
   setLevel(0.42);

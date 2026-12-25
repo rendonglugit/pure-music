@@ -17,7 +17,7 @@ with TemporaryDirectory() as temp, sync_playwright() as pw:
     (root / 'pure-music').symlink_to(dist, target_is_directory=True)
     for name, freq in [('one', 330), ('two', 660)]:
         subprocess.run(['ffmpeg', '-hide_banner', '-loglevel', 'error', '-f', 'lavfi',
-                        '-i', f'sine=frequency={freq}:duration=12', '-metadata',
+                        '-i', f'sine=frequency={freq}:duration=30', '-metadata',
                         f'title=Test tone {name}', str(root / f'{name}.mp3')], check=True)
     (root / 'bad.mp3').write_bytes(b'not audio')
     (root / 'invalid.txt').write_text('not audio or image')
@@ -110,7 +110,7 @@ with TemporaryDirectory() as temp, sync_playwright() as pw:
     page.emulate_media(reduced_motion='no-preference')
     shot('daily-desktop')
     click('背景音')
-    click('全部关闭')
+    click('清空背景音')
     for name in ['窗边细雨', '远处海浪', '山间风声']:
         page.locator('.sounds button').filter(has_text=name).click()
     expect(page.locator('.sounds button[aria-pressed=true]')).to_have_count(3)
@@ -197,7 +197,7 @@ with TemporaryDirectory() as temp, sync_playwright() as pw:
     print('PASS muted and unmuted reminder, completion tally', flush=True)
 
     click('背景音')
-    if btn('全部关闭').is_enabled(): click('全部关闭')
+    if btn('清空背景音').is_enabled(): click('清空背景音')
     click('噪音')
     page.locator('.sounds button').filter(has_text='白噪声').click()
     click('只听背景音')
@@ -274,7 +274,7 @@ with TemporaryDirectory() as temp, sync_playwright() as pw:
     click('背景音')
     assert float(page.get_by_label('背景音总音量').input_value()) == .31
     assert page.locator('.sounds button').filter(has_text='溪流').get_attribute('aria-pressed') == 'true'
-    click('全部关闭')
+    click('清空背景音')
     page.locator('.sounds button').filter(has_text='窗边细雨').click()
     click('只听背景音')
     rms_above()
@@ -287,21 +287,21 @@ with TemporaryDirectory() as temp, sync_playwright() as pw:
     ]:
         click(group)
         for name in names:
-            if btn('全部关闭').is_enabled(): click('全部关闭')
+            if btn('清空背景音').is_enabled(): click('清空背景音')
             rms_silent()
             page.locator('.sounds button').filter(has_text=__import__('re').compile('^[✓＋]'+name+'$')).click()
             click('只听背景音')
             rms_above()
     print('PASS all 15 procedural background sounds',flush=True)
     # Cancel an in-flight request: a late worker response must not revive sound.
-    click('全部关闭')
+    click('清空背景音')
     rms_silent()
     click('自然')
     page.locator('.sounds button').filter(has_text='窗边细雨').click()
     page.evaluate("""async()=>{const buttons=[...document.querySelectorAll('button')];
       buttons.find(b=>b.textContent.trim()==='只听背景音').click();
       await Promise.resolve();
-      buttons.find(b=>b.textContent.trim()==='全部关闭').click();
+      buttons.find(b=>b.textContent.trim()==='清空背景音').click();
     }""")
     page.wait_for_timeout(1500)
     assert page.evaluate('rms() < .0001 && liveBuffers.size===0')
@@ -336,11 +336,11 @@ with TemporaryDirectory() as temp, sync_playwright() as pw:
         expect(page.locator('.mixer')).to_contain_text('长听渐变')
         print('SOAK progress',result,flush=True)
     assert result['seconds']>=seconds and result['renewals']>=3*(seconds//55), result
-    click('全部关闭')
+    click('清空背景音')
     rms_silent()
     page.wait_for_function('liveBuffers.size===0')
     print('PASS cross-variant 3-source soak (actual audio-clock samples)',result,flush=True)
-    if btn('全部关闭').is_enabled(): click('全部关闭')
+    if btn('清空背景音').is_enabled(): click('清空背景音')
     rms_silent()
     page.wait_for_function('!!navigator.serviceWorker.controller', timeout=15000)
     page.context.set_offline(True)
@@ -385,7 +385,7 @@ with TemporaryDirectory() as temp, sync_playwright() as pw:
     fallback.get_by_role('button',name='只听背景音',exact=True).click()
     fallback.wait_for_function('rms()>.002')
     expect(fallback.locator('.mixer')).to_contain_text('兼容循环')
-    fallback.get_by_role('button',name='全部关闭',exact=True).click()
+    fallback.get_by_role('button',name='清空背景音',exact=True).click()
     fallback.wait_for_function('rms()<.0001 && liveBuffers.size===0')
     fallback.close()
     # Simulate an error after the first successful worker render. The old
@@ -407,7 +407,7 @@ with TemporaryDirectory() as temp, sync_playwright() as pw:
     })()""")
     degraded.goto(f'http://127.0.0.1:{server.server_port}/pure-music/')
     degraded.get_by_role('button',name='背景音',exact=True).click()
-    degraded.get_by_role('button',name='全部关闭',exact=True).click()
+    degraded.get_by_role('button',name='清空背景音',exact=True).click()
     degraded.get_by_role('button',name='噪音',exact=True).click()
     degraded.locator('.sounds button').filter(has_text='白噪声').click()
     degraded.get_by_role('button',name='只听背景音',exact=True).click()
@@ -415,10 +415,109 @@ with TemporaryDirectory() as temp, sync_playwright() as pw:
     degraded.wait_for_function('liveBuffers.size===1 && rms()>.002')
     expect(degraded.locator('.mixer')).to_contain_text('兼容循环',timeout=25000)
     assert degraded.evaluate('liveBuffers.size===1 && rms()>.002')
-    degraded.get_by_role('button',name='全部关闭',exact=True).click()
+    degraded.get_by_role('button',name='清空背景音',exact=True).click()
     degraded.wait_for_function('rms()<.0001 && liveBuffers.size===0')
     degraded.close()
     print('PASS worker startup/renewal failure graceful loop fallback',flush=True)
+    assert not errors, errors
+    # Regression for the user's exact state handoff: removing the final layer
+    # is not an explicit global pause. Selecting a new layer must start it.
+    def new_mix_page():
+        m=browser.new_page(viewport={'width':390,'height':844})
+        m.on('pageerror',lambda e:errors.append(str(e)))
+        m.add_init_script(init_script)
+        m.goto(f'http://127.0.0.1:{server.server_port}/pure-music/')
+        m.get_by_role('button',name='背景音',exact=True).click()
+        return m
+    def mix_button(m,name):
+        return m.get_by_role('button',name=name,exact=True)
+    def choose_sound(m,name):
+        m.locator('.sounds button').filter(has_text=__import__('re').compile('^[✓＋]'+name+'$')).click()
+    m=new_mix_page()
+    mix_button(m,'清空背景音').click()
+    choose_sound(m,'窗边细雨')
+    assert m.evaluate('!window.meter')
+    mix_button(m,'播放背景音').click()
+    m.wait_for_function('liveBuffers.size===1 && rms()>.002')
+    choose_sound(m,'窗边细雨')
+    m.wait_for_function('liveBuffers.size===0 && rms()<.0001')
+    choose_sound(m,'远处海浪')
+    m.wait_for_function('liveBuffers.size===1 && rms()>.002')
+    expect(m.locator('.channel')).to_contain_text('远处海浪')
+    assert m.evaluate('bufferStarts===2 && decks.every(a=>a.paused)')
+    m.close()
+    # A selected, not-yet-started layer should survive the music start. Adding,
+    # pausing and resuming channels must not restart the underlying song.
+    m=new_mix_page()
+    mix_button(m,'清空背景音').click()
+    choose_sound(m,'山间风声')
+    mix_button(m,'加入音乐').click()
+    m.wait_for_function('liveBuffers.size===1 && decks.filter(a=>!a.paused).length===1 && rms()>.002')
+    expect(m.locator('.sounds button').filter(has_text='山间风声')).to_have_attribute('aria-pressed','true')
+    m.evaluate('window.song=decks.find(a=>!a.paused);window.beforeTime=song.currentTime')
+    choose_sound(m,'窗边细雨')
+    m.wait_for_function('liveBuffers.size===2 && rms()>.002')
+    # Actual audible contribution of backgrounds while music is running:
+    # mute only music and verify the downstream analyser still sees sound.
+    m.get_by_label('混音音乐音量').press('Home')
+    m.wait_for_timeout(450)
+    assert m.evaluate('rms()>.002 && !song.paused && song.currentTime>beforeTime')
+    m.get_by_label('混音音乐音量').press('End')
+    mix_button(m,'暂停背景音').click()
+    m.wait_for_function('liveBuffers.size===0 && rms()>.002 && !song.paused')
+    expect(m.locator('.channel')).to_have_count(2)
+    expect(m.locator('.channel')).to_contain_text(['待播放','待播放'])
+    mix_button(m,'播放背景音').click()
+    m.wait_for_function('liveBuffers.size===2 && !song.paused')
+    assert m.evaluate('song===decks.find(a=>!a.paused)')
+    mix_button(m,'暂停音乐').click()
+    m.wait_for_function('decks.every(a=>a.paused) && liveBuffers.size===2 && rms()>.002')
+    mix_button(m,'加入音乐').click()
+    m.wait_for_function('!song.paused && liveBuffers.size===2')
+    assert m.evaluate('song===decks.find(a=>!a.paused)')
+    # Quick sound-only presets leave art and music alone, and the user can
+    # visually verify the chosen and live layer counts.
+    before_class=m.locator('main').get_attribute('class')
+    m.locator('.mix-presets summary').click()
+    mix_button(m,'海边放松').click()
+    m.wait_for_function('liveBuffers.size===2 && rms()>.002')
+    expect(m.locator('.channel')).to_have_count(2)
+    assert m.locator('main').get_attribute('class')==before_class
+    assert m.evaluate('!song.paused && song===decks.find(a=>!a.paused)')
+    expect(m.locator('.channel').filter(has_text='远处海浪')).to_be_visible()
+    expect(m.locator('.channel').filter(has_text='棕噪声')).to_be_visible()
+    expect(m.locator('.channel small')).to_have_text(['播放中','播放中'])
+    m.get_by_label('混音全局音量').press('Home')
+    m.wait_for_function('rms()<.0001')
+    expect(m.locator('.mixer')).to_contain_text('总音量已静音')
+    m.get_by_label('混音全局音量').press('End')
+    m.wait_for_function('rms()>.002')
+    m.locator('.mixer').screenshot(path=proof/'live-mixer-mobile.png')
+    # Independent background pause remains selected across master pause/resume.
+    mix_button(m,'暂停背景音').click()
+    m.get_by_title('关闭背景音面板').click()
+    mix_button(m,'全部暂停').click()
+    m.wait_for_function('rms()<.0001')
+    mix_button(m,'开始').click()
+    m.wait_for_function('rms()>.002 && !song.paused')
+    assert m.evaluate('liveBuffers.size===0')
+    mix_button(m,'背景音').click()
+    expect(m.locator('.channel')).to_have_count(2)
+    mix_button(m,'播放背景音').click()
+    m.wait_for_function('liveBuffers.size===2 && !song.paused')
+    m.close()
+    m=new_mix_page()
+    m.evaluate("""()=>{const s=JSON.parse(localStorage.getItem('pure.session.1')||'{}');
+      Object.assign(s,{theme:0,mix:[2],levels:Array(15).fill(.78),master:.42,music:.75,source:'local',musicWanted:true});
+      localStorage.setItem('pure.session.1',JSON.stringify(s));
+    }""")
+    m.reload()
+    mix_button(m,'背景音').click()
+    mix_button(m,'加入音乐').click()
+    expect(m.get_by_role('alert')).to_contain_text('重新导入本地歌单')
+    assert m.evaluate('decks.every(a=>a.paused) && bufferStarts===0')
+    m.close()
+    print('PASS live layer swap, pending selection to music, independent pause/resume & volume, audio-only presets, master resume',flush=True)
     assert not errors, errors
     print('PASS Chromium',browser.version,flush=True)
     browser.close()

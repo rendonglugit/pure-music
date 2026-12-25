@@ -144,7 +144,7 @@ export class Soundscape {
     const branch = { source, gain };
     source.buffer = buffer;
     source.loop = true;
-    gain.gain.value = old ? 0 : 1;
+    gain.gain.value = 0;
     source.connect(gain).connect(this.mix);
     this.branches.add(branch);
     source.onended = () => {
@@ -160,6 +160,9 @@ export class Soundscape {
         gain.gain.setValueCurveAtTime(fadeIn, now, fadeDuration);
         old.gain.gain.setValueCurveAtTime(fadeOut, now, fadeDuration);
         old.source.stop(now + fadeDuration + 0.04);
+      } else {
+        gain.gain.setValueAtTime(0, now);
+        gain.gain.linearRampToValueAtTime(1, now + 0.28);
       }
       this.current = branch;
       this.state(rolling ? "evolving" : "loop");

@@ -17,6 +17,7 @@ import {
   themeId,
   chosen,
   musicWanted,
+  backgroundWanted,
   wanted,
   validMix,
   sourceType,
@@ -135,7 +136,8 @@ export function applyConfig(
   Object.assign(view.value, s.layers);
   prefs.minutes = s.minutes;
   Object.assign(timer, s.focus);
-  wanted.value = s.mix;
+  wanted.value = [...s.mix];
+  backgroundWanted.value = true;
   s.levels.forEach((v, i) => setTrackLevel(i, v));
   chosen.value = s.music ?? themes[s.theme].track;
   sourceType.value = keepCurrent ? "local" : "library";
