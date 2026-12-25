@@ -83,7 +83,14 @@ import {
   resumePending,
   musicWanted,
 } from "./session";
-import { locked, digits, timerText, timer, awake, keepAwake } from "./studio";
+import {
+  locked,
+  digits,
+  timerText,
+  timer,
+  awakeWanted,
+  keepAwake,
+} from "./studio";
 import Focus from "./Focus.vue";
 import Record from "./Record.vue";
 import SceneLibrary from "./SceneLibrary.vue";
@@ -114,7 +121,8 @@ function restoreAtmosphere(a: Atmosphere) {
   else if (a.localMusic)
     homeMessage.value = "氛围已恢复，本地歌单需返回或重新导入";
   if (a.timerOn) focus(true);
-  if (musicWanted.value || a.config.mix.length) startAll();
+  if (musicWanted.value || (backgroundWanted.value && a.config.mix.length))
+    startAll();
   close();
 }
 function ready() {
@@ -160,11 +168,12 @@ function choose(i: number, play: boolean) {
   close();
 }
 function reset() {
+  photoToken++;
   photos.value.forEach((url) => URL.revokeObjectURL(url));
   photos.value = themes.map(() => "");
   restoreDefaults();
   Object.assign(timer, { type: 0, rest: 5, stop: false, remind: false });
-  if (awake.value) void keepAwake();
+  if (awakeWanted.value) void keepAwake();
   close();
 }
 const copyNote = ref("");
@@ -369,10 +378,16 @@ window.onkeydown = (e) => {
     e.preventDefault();
     startAll();
   }
-  if (k === "arrowright" || k === "arrowleft")
-    seek(position.value + (k === "arrowright" ? 5 : -5));
-  if (k === "arrowup" || k === "arrowdown")
-    loud(volume.value + (k === "arrowup" ? 0.05 : -0.05));
+  if (k === "arrowright" || k === "arrowleft") {
+    if (current.value && musicWanted.value) {
+      e.preventDefault();
+      seek(position.value + (k === "arrowright" ? 5 : -5));
+    }
+  }
+  if (k === "arrowup" || k === "arrowdown") {
+    e.preventDefault();
+    setOutput(outputVolume.value + (k === "arrowup" ? 0.05 : -0.05));
+  }
 };
 function backgroundOnly() {
   for (const k of [
@@ -631,7 +646,15 @@ watch([() => prefs.scene, themeId], () => {
           />
           <button title="上移" :disabled="!i" @click="editQueue(i, true)">
             ↑</button
-          ><button title="移除" @click="editQueue(i, false)">×</button>
+          ><button
+            title="移除"
+            @click="
+              editQueue(i, false);
+              if (!list.length) musicWanted = false;
+            "
+          >
+            ×
+          </button>
         </div>
         <button
           v-if="localTracks.length"
@@ -964,7 +987,7 @@ watch([() => prefs.scene, themeId], () => {
           ><button @click="lock" title="锁定输出 R"><Lock />锁定</button>
         </div>
         <small>{{
-          homeMessage || "轻触画面唤醒 · R 或长按解锁 · 录屏需外部开启"
+          homeMessage || "轻触画面唤醒 · ↑↓ 总音量 · R 或长按解锁"
         }}</small>
       </div>
     </div>

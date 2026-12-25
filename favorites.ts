@@ -1,6 +1,6 @@
 import { ref, watch } from "vue";
 import { settings, parseConfig } from "./config";
-import { remaining } from "./studio";
+import { end } from "./studio";
 import { sourceType, musicWanted } from "./session";
 export type Atmosphere = {
   id: string;
@@ -59,7 +59,7 @@ export function saveAtmosphere(name: string) {
       id: globalThis.crypto?.randomUUID?.() || String(Date.now()),
       name,
       config,
-      timerOn: remaining.value !== null,
+      timerOn: end.value > 0,
       localMusic: sourceType.value === "local" && musicWanted.value,
     });
     favoriteNotice.value = "已保存当前氛围";

@@ -1,4 +1,4 @@
-import { prefs, timer, wall, view, labels } from "./studio";
+import { prefs, timer, wall, view, labels, planRounds } from "./studio";
 import {
   level,
   levels,
@@ -10,6 +10,7 @@ import {
   outputVolume,
   setOutput,
   gentleSwitch,
+  consistentVolume,
   clear,
   list,
 } from "./player";
@@ -33,14 +34,16 @@ import { upgradeLevels } from "./nature";
 // This whitelist never sees a File, track metadata or a blob URL.
 export function settings() {
   return {
-    version: 3,
+    version: 4,
     theme: themeId.value,
     scene: prefs.scene,
     portrait: prefs.vertical,
     layers: { ...view.value },
     minutes: prefs.minutes,
     focus: { ...timer },
+    rounds: timer.type === 2 ? planRounds.value : 0,
     mix: [...wanted.value],
+    playBackground: backgroundWanted.value,
     levels: [...levels.value],
     music: sourceType.value === "library" ? chosen.value : null,
     playMusic: musicWanted.value && sourceType.value === "library",
@@ -49,6 +52,7 @@ export function settings() {
     mode: mode.value,
     output: outputVolume.value,
     gentle: gentleSwitch.value,
+    consistent: consistentVolume.value,
   };
 }
 const integer = (n: unknown, max: number, min = 0) =>
@@ -68,20 +72,27 @@ export function parseConfig(text: string) {
   if (text.length > 8192) throw Error();
   const raw = JSON.parse(text);
   const shape = settings();
-  const legacy = raw?.version === 1 || raw?.version === 2;
-  const s = (
-    legacy
-      ? {
-          ...raw,
-          ...(raw.version === 1 ? { output: 1, gentle: true } : {}),
-          version: 3,
-          levels: upgradeLevels(raw.levels, shape.levels),
-        }
-      : raw
-  ) as ReturnType<typeof settings>;
+  const legacy = raw?.version === 1 || raw?.version === 2 || raw?.version === 3;
+  let migrated = raw;
+  if (legacy) {
+    const { playBackground, consistent, rounds, ...previous } = shape;
+    const { output, gentle, ...first } = previous;
+    if (!keys(raw, raw.version === 1 ? first : previous)) throw Error();
+    migrated = {
+      ...raw,
+      ...(raw.version === 1 ? { output: 1, gentle: true } : {}),
+      version: 4,
+      levels:
+        raw.version <= 2 ? upgradeLevels(raw.levels, shape.levels) : raw.levels,
+      playBackground: true,
+      consistent: true,
+      rounds: 0,
+    };
+  }
+  const s = migrated as ReturnType<typeof settings>;
   if (
     !keys(s, shape) ||
-    s.version !== 3 ||
+    s.version !== 4 ||
     !integer(s.theme, themes.length - 1) ||
     !integer(s.scene, 2) ||
     !bool(s.portrait) ||
@@ -99,7 +110,10 @@ export function parseConfig(text: string) {
     !integer(s.focus.rest, 60, 1) ||
     !bool(s.focus.remind) ||
     !bool(s.focus.stop) ||
+    ![0, 2, 4].includes(s.rounds) ||
+    (s.focus.type !== 2 && s.rounds !== 0) ||
     !validMix(s.mix) ||
+    !bool(s.playBackground) ||
     !Array.isArray(s.levels) ||
     s.levels.length !== levels.value.length ||
     !s.levels.every(gain) ||
@@ -109,7 +123,8 @@ export function parseConfig(text: string) {
     !gain(s.ambient) ||
     !integer(s.mode, 3) ||
     !gain(s.output) ||
-    !bool(s.gentle)
+    !bool(s.gentle) ||
+    !bool(s.consistent)
   )
     throw Error();
   return s;
@@ -136,8 +151,9 @@ export function applyConfig(
   Object.assign(view.value, s.layers);
   prefs.minutes = s.minutes;
   Object.assign(timer, s.focus);
+  planRounds.value = s.rounds;
   wanted.value = [...s.mix];
-  backgroundWanted.value = true;
+  backgroundWanted.value = s.playBackground;
   s.levels.forEach((v, i) => setTrackLevel(i, v));
   chosen.value = s.music ?? themes[s.theme].track;
   sourceType.value = keepCurrent ? "local" : "library";
@@ -147,6 +163,7 @@ export function applyConfig(
   mode.value = s.mode;
   setOutput(s.output);
   gentleSwitch.value = s.gentle;
+  consistentVolume.value = s.consistent;
   resumePending.value = true;
   homeMessage.value = "已载入配置，点开始试听";
 }

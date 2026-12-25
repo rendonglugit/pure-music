@@ -1,6 +1,6 @@
 import { computed, ref, watch } from "vue";
 import { themes, tracks } from "./collection";
-import { upgradeLevels } from "./nature";
+import { upgradeLevels, sounds } from "./nature";
 import {
   activeSounds,
   level,
@@ -26,6 +26,10 @@ import {
   list,
   setOutput,
   gentleSwitch,
+  consistentVolume,
+  advance,
+  seek,
+  position,
 } from "./player";
 import { prefs, view, focus, wall, timer, remaining } from "./studio";
 export const themeId = ref(0),
@@ -308,7 +312,6 @@ export function startAll() {
     pauseAll();
     return;
   }
-  if (!musicWanted.value && wanted.value.length) backgroundWanted.value = true;
   resumePending.value = false;
   if (musicWanted.value) {
     if (current.value) toggle();
@@ -318,16 +321,96 @@ export function startAll() {
   syncBackground();
   if (activeSounds.value.length && sourceType.value !== "local")
     homeMessage.value = "";
-  if (!musicWanted.value && !wanted.value.length) {
+  if (!musicWanted.value && (!backgroundWanted.value || !wanted.value.length)) {
     resumePending.value = true;
-    homeMessage.value = "请先选择音乐或背景音";
+    homeMessage.value = "请在音乐或背景音面板开启声音";
   }
 }
 window.addEventListener("pure-system-play", () => {
   if (!hasSound.value) startAll();
-  else if (!playing.value && !starting.value) musicOnly();
 });
 window.addEventListener("pure-system-pause", () => pauseAll());
+// System controls follow the listening session, including background-only use.
+// A redundant play request is not an instruction to enable a disabled channel.
+if ("mediaSession" in navigator) {
+  const media = navigator.mediaSession;
+  const set = (
+    action: MediaSessionAction,
+    handler: MediaSessionActionHandler | null,
+  ) => {
+    try {
+      media.setActionHandler(action, handler);
+    } catch {}
+  };
+  set("play", () => window.dispatchEvent(new Event("pure-system-play")));
+  set("pause", () => window.dispatchEvent(new Event("pure-system-pause")));
+  const musicActions: [MediaSessionAction, MediaSessionActionHandler][] = [
+    ["previoustrack", () => advance(-1)],
+    ["nexttrack", () => advance(1)],
+    ["seekbackward", (d) => seek(position.value - (d.seekOffset ?? 10))],
+    ["seekforward", (d) => seek(position.value + (d.seekOffset ?? 10))],
+    [
+      "seekto",
+      (d) => {
+        if (d.seekTime !== undefined) seek(d.seekTime);
+      },
+    ],
+  ];
+  let activated = false;
+  let controls: boolean | undefined;
+  watch(
+    [
+      current,
+      playing,
+      starting,
+      activeSounds,
+      musicWanted,
+      backgroundWanted,
+      wanted,
+    ],
+    () => {
+      if (hasSound.value) activated = true;
+      const useMusic =
+        !!current.value &&
+        (playing.value ||
+          starting.value ||
+          (!hasSound.value && musicWanted.value));
+      const bgIds = activeSounds.value.length
+        ? activeSounds.value
+        : activated && backgroundWanted.value
+          ? wanted.value
+          : [];
+      const metadata = useMusic
+        ? {
+            title: current.value!.title,
+            artist: current.value!.artist,
+            album: "Pure Music",
+          }
+        : bgIds.length
+          ? {
+              title: bgIds.map((i) => sounds[i]).join(" · "),
+              artist: "声音空间",
+              album: "Pure Music",
+            }
+          : null;
+      if (controls !== useMusic) {
+        controls = useMusic;
+        for (const [action, handler] of musicActions)
+          set(action, useMusic ? handler : null);
+      }
+      try {
+        if (typeof MediaMetadata !== "undefined")
+          media.metadata = metadata ? new MediaMetadata(metadata) : null;
+        media.playbackState = hasSound.value
+          ? "playing"
+          : metadata
+            ? "paused"
+            : "none";
+      } catch {}
+    },
+    { deep: true, immediate: true },
+  );
+}
 export function visual(i: number, reset = false) {
   if (!valid(i, themes.length)) return;
   recentScenes.value = [i, ...recentScenes.value.filter((n) => n !== i)].slice(
@@ -470,5 +553,6 @@ export function restoreDefaults() {
   loud(0.75);
   setOutput(1);
   gentleSwitch.value = true;
+  consistentVolume.value = true;
   homeMessage.value = "";
 }

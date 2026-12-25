@@ -346,8 +346,9 @@ with TemporaryDirectory() as temp, sync_playwright() as pw:
     with page.expect_download() as export_info:
         click('导出配置')
     raw=json.loads(Path(export_info.value.path()).read_text())
-    assert raw['version']==3 and len(raw['levels'])==15 and 'Test tone' not in json.dumps(raw)
-    old={**raw,'version':2,'theme':3,'levels':raw['levels'][:11],'mix':[2]}
+    assert raw['version']==4 and len(raw['levels'])==15 and 'Test tone' not in json.dumps(raw)
+    old={k:v for k,v in raw.items() if k not in ('rounds','consistent','playBackground')}
+    old.update(version=2,theme=3,levels=raw['levels'][:11],mix=[2])
     legacy=root/'old.json';legacy.write_text(json.dumps(old))
     page.locator('input[accept=".json"]').set_input_files(str(legacy))
     click('确认应用')
@@ -626,6 +627,198 @@ with TemporaryDirectory() as temp, sync_playwright() as pw:
     assert m.evaluate('decks.every(a=>a.paused) && bufferStarts===0')
     m.close()
     print('PASS live layer swap, pending selection to music, independent pause/resume & volume, audio-only presets, master resume',flush=True)
+    # v0.11 regression: independent channel intent, transport and saved plans.
+    review=browser.new_page(viewport={'width':390,'height':844})
+    review.set_default_timeout(10000)
+    review.on('pageerror',lambda e:errors.append(str(e)))
+    review.add_init_script(init_script)
+    review.add_init_script("""(() => {
+      window.mediaActions={};
+      if ('mediaSession' in navigator) {
+        const original=MediaSession.prototype.setActionHandler;
+        MediaSession.prototype.setActionHandler=function(action,handler){
+          const result=original.call(this,action,handler); mediaActions[action]=handler; return result;
+        };
+      }
+    })()""")
+    review.goto(f'http://127.0.0.1:{server.server_port}/pure-music/')
+    def rb(name):
+        return review.get_by_role('button',name=name,exact=True)
+    def rt(name):
+        review.get_by_title(name,exact=True).click()
+    rb('背景音').click()
+    rb('清空背景音').click()
+    review.locator('.sounds button').filter(has_text='窗边细雨').click()
+    rb('只听背景音').click()
+    review.wait_for_function('liveBuffers.size===1 && rms()>.002')
+    review.wait_for_function('navigator.mediaSession.playbackState==="playing" && navigator.mediaSession.metadata.title.includes("窗边细雨")')
+    assert review.evaluate('!mediaActions.nexttrack && !mediaActions.seekto')
+    review.evaluate('mediaActions.play({action:"play"})')
+    review.wait_for_timeout(600)
+    assert review.evaluate('decks.every(a=>a.paused) && rms()>.002')
+    review.evaluate('mediaActions.pause({action:"pause"})')
+    review.wait_for_function('liveBuffers.size===0 && rms()<.0001 && navigator.mediaSession.playbackState==="paused"')
+    review.evaluate('mediaActions.play({action:"play"})')
+    review.wait_for_function('liveBuffers.size===1 && rms()>.002 && decks.every(a=>a.paused)')
+    rt('关闭背景音面板')
+    before=float(review.get_by_label('总音量',exact=True).input_value())
+    review.keyboard.press('ArrowDown')
+    expect(review.get_by_label('总音量',exact=True)).to_have_value(str(round(before-.05,2)))
+    rt('音乐歌单')
+    review.locator('input[type=file]').first.set_input_files([str(root/'one.mp3'),str(root/'two.mp3')])
+    expect(review.locator('main h1')).to_have_text('Test tone one')
+    rb('暂停音乐').click()
+    review.wait_for_function('decks.every(a=>a.paused)')
+    rt('下一首')
+    expect(review.get_by_title('播放 Test tone two',exact=True)).to_have_class(__import__('re').compile('on'))
+    review.wait_for_timeout(500)
+    assert review.evaluate('decks.every(a=>a.paused) && liveBuffers.size===1')
+    review.locator('.songRow').nth(1).get_by_title('移除',exact=True).click()
+    expect(review.get_by_title('播放 Test tone one',exact=True)).to_have_class(__import__('re').compile('on'))
+    review.wait_for_timeout(400)
+    assert review.evaluate('decks.every(a=>a.paused)')
+    # Explicitly click a song: it should still start and allow system music controls.
+    review.locator('.song button').filter(has_text='Windswept').click()
+    review.wait_for_function('decks.some(a=>!a.paused) && liveBuffers.size===1 && !!mediaActions.nexttrack')
+    rb('内置曲目音量均衡 · 开').click()
+    rt('关闭')
+    rb('背景音').click()
+    rb('暂停背景音').click()
+    review.wait_for_function('liveBuffers.size===0')
+    rt('关闭背景音面板')
+    rb('专注').click()
+    rb('番茄循环').click()
+    rb('2 轮').click()
+    review.get_by_label('专注分钟').fill('1')
+    rb('开始计时').click()
+    rb('暂停计时').click()
+    expect(review.get_by_label('专注分钟')).to_be_disabled()
+    rt('关闭专注')
+    rb('场景').click()
+    rb('我的氛围').click()
+    review.get_by_label('氛围名称').fill('独立音乐氛围')
+    rb('保存当前').click()
+    review.wait_for_function('JSON.parse(localStorage.getItem("pure.atmospheres.1")||"[]").length===1')
+    saved=review.evaluate('JSON.parse(localStorage.getItem("pure.atmospheres.1"))[0]')
+    assert saved['config']['version']==4 and saved['config']['playBackground'] is False and saved['config']['consistent'] is False and saved['config']['rounds']==2 and saved['timerOn'] is False
+    rb('恢复并开始').click()
+    review.wait_for_function('decks.some(a=>!a.paused)&&rms()>.002')
+    review.wait_for_timeout(500)
+    assert review.evaluate('liveBuffers.size===0')
+    rb('背景音').click()
+    expect(rb('播放背景音')).to_be_visible()
+    expect(review.locator('.channel')).to_contain_text('待播放')
+    rt('关闭背景音面板')
+    rb('专注').click()
+    expect(rb('开始计时')).to_be_visible()
+    expect(rb('2 轮')).to_have_attribute('aria-pressed','true')
+    rb('倒计时').click()
+    rb('到时仅停止计时，声音继续').click()
+    rb('专注 25 分').click()
+    expect(rb('到时仅停止计时，声音继续')).to_be_visible()
+    rb('时钟').click()
+    rt('关闭专注')
+    rt('音乐歌单')
+    expect(rb('内置曲目音量均衡 · 关')).to_be_visible()
+    rb('暂停音乐').click()
+    rt('关闭')
+    rb('开始').click()
+    review.wait_for_timeout(600)
+    assert review.evaluate('decks.every(a=>a.paused)&&liveBuffers.size===0')
+    expect(review.locator('.dock')).to_contain_text('请在音乐或背景音面板开启声音')
+    review.close()
+    print('PASS independent media session, paused transport/removal, global volume shortcut, v4 favorite and finite plan',flush=True)
+
+    # Mock only the platform wake lock API. UI and app logic run in Chromium.
+    wakepage=browser.new_page(viewport={'width':390,'height':844})
+    wakepage.set_default_timeout(10000)
+    wakepage.on('pageerror',lambda e:errors.append(str(e)))
+    wakepage.add_init_script("""(() => {
+      window.fakeVisibility='visible'; window.fakeLeases=[]; window.fakeDelay=0;
+      Object.defineProperty(document,'visibilityState',{configurable:true,get:()=>fakeVisibility});
+      class FakeLease extends EventTarget {
+        released=false;
+        async release(){if(!this.released){this.released=true; this.dispatchEvent(new Event('release'));}}
+      }
+      Object.defineProperty(navigator,'wakeLock',{configurable:true,value:{request:async()=>{
+        const held=new FakeLease(); fakeLeases.push(held);
+        await new Promise(r=>setTimeout(r,fakeDelay));
+        return held;
+      }}});
+      window.fakeHide=async()=>{fakeVisibility='hidden';document.dispatchEvent(new Event('visibilitychange')); await fakeLeases.at(-1).release()};
+      window.fakeShow=()=>{fakeVisibility='visible';document.dispatchEvent(new Event('visibilitychange'))};
+    })()""")
+    wakepage.goto(f'http://127.0.0.1:{server.server_port}/pure-music/')
+    wakepage.get_by_role('button',name='专注',exact=True).click()
+    wakepage.get_by_role('button',name='保持屏幕常亮 · 关',exact=True).click()
+    expect(wakepage.get_by_role('button',name='保持屏幕常亮 · 开',exact=True)).to_be_visible()
+    wakepage.evaluate('fakeHide()')
+    expect(wakepage.get_by_role('button',name='保持屏幕常亮 · 待恢复',exact=True)).to_be_visible()
+    wakepage.evaluate('fakeShow()')
+    expect(wakepage.get_by_role('button',name='保持屏幕常亮 · 开',exact=True)).to_be_visible()
+    assert wakepage.evaluate('fakeLeases.length===2&&!fakeLeases[1].released')
+    wakepage.get_by_role('button',name='保持屏幕常亮 · 开',exact=True).click()
+    expect(wakepage.get_by_role('button',name='保持屏幕常亮 · 关',exact=True)).to_be_visible()
+    wakepage.evaluate('fakeDelay=500')
+    wakepage.get_by_role('button',name='保持屏幕常亮 · 关',exact=True).click()
+    wakepage.get_by_role('button',name='保持屏幕常亮 · 申请中',exact=True).click()
+    wakepage.wait_for_timeout(700)
+    assert wakepage.evaluate('fakeLeases.length===3&&fakeLeases.every(x=>x.released)')
+    expect(wakepage.get_by_role('button',name='保持屏幕常亮 · 关',exact=True)).to_be_visible()
+    wakepage.close()
+    print('PASS screen-awake intent, visibility reacquire and canceled pending lease (mock Wake Lock API)',flush=True)
+
+    # Asynchronous input operations must not resurrect state after reset
+    # or let an earlier file overwrite a later invalid import.
+    race=browser.new_page(viewport={'width':390,'height':844})
+    race.set_default_timeout(10000)
+    race.on('pageerror',lambda e:errors.append(str(e)))
+    race.add_init_script("""(() => {
+      const decode=Image.prototype.decode, read=File.prototype.text;
+      window.delayedDecode=0;
+      Image.prototype.decode=function(){ delayedDecode++; return decode.call(this).then(()=>new Promise(r=>setTimeout(r,800))); };
+      File.prototype.text=function(){const slow=this.name==='slow-valid.json';return read.call(this).then(v=>slow?new Promise(r=>setTimeout(()=>r(v),800)):v)};
+    })()""")
+    race.goto(f'http://127.0.0.1:{server.server_port}/pure-music/')
+    race.get_by_role('button',name='场景',exact=True).click()
+    race.get_by_role('button',name='自定义画面与画幅').click()
+    fixture=root/'tiny.png'
+    # A deterministic independently generated valid test PNG instead of user artwork.
+    subprocess.run(['ffmpeg','-hide_banner','-loglevel','error','-y','-f','lavfi','-i','color=c=red:s=16x16','-frames:v','1','-threads','1',str(fixture)],check=True)
+    race.locator('input[accept="image/*"]').set_input_files(str(fixture))
+    race.wait_for_function('delayedDecode>0')
+    race.get_by_text('重置设置',exact=True).click()
+    race.get_by_role('button',name='恢复默认并清空本次歌单').click()
+    race.wait_for_timeout(1200)
+    expect(race.locator('main .photo')).to_have_count(0)
+    race.get_by_title('录制工作台',exact=True).click()
+    race.locator('.creation-delivery summary').click()
+    with race.expect_download() as exported:
+        race.get_by_role('button',name='导出配置',exact=True).click()
+    new_config=json.loads(Path(exported.value.path()).read_text())
+    assert new_config['version']==4
+    # v3 files migrate without silently introducing a new finite timer.
+    old_config={k:v for k,v in new_config.items() if k not in ('rounds','consistent','playBackground')}
+    old_config['version']=3
+    old_file=root/'v3.json';old_file.write_text(json.dumps(old_config))
+    race.locator('input[accept=".json"]').set_input_files(str(old_file))
+    race.get_by_role('button',name='确认应用',exact=True).click()
+    race.get_by_title('录制工作台',exact=True).click()
+    race.locator('.creation-delivery summary').click()
+    with race.expect_download() as migrated:
+        race.get_by_role('button',name='导出配置',exact=True).click()
+    migrated_data=json.loads(Path(migrated.value.path()).read_text())
+    assert migrated_data['version']==4 and migrated_data['rounds']==0 and migrated_data['consistent'] is True and migrated_data['playBackground'] is True
+    slow=root/'slow-valid.json';slow.write_text(json.dumps(new_config))
+    broken=root/'broken.json';broken.write_text('not json')
+    race.locator('input[accept=".json"]').set_input_files(str(slow))
+    race.locator('input[accept=".json"]').set_input_files(str(broken))
+    expect(race.locator('.recorder')).to_contain_text('配置格式或版本无效')
+    race.wait_for_timeout(1200)
+    expect(race.get_by_role('button',name='确认应用',exact=True)).to_have_count(0)
+    race.close()
+    print('PASS reset cancels delayed photo, v3 migration, latest configuration import wins',flush=True)
+
     assert not errors, errors
     print('PASS Chromium',browser.version,flush=True)
     browser.close()

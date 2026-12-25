@@ -449,14 +449,16 @@ export function toggle() {
   else pauseMusic();
 }
 export const playId = ref(0);
-export function select(i: number) {
+export function select(i: number, autoplay = true) {
   const t = list.value[i];
   if (!t) return;
   version++;
+  starting.value = false;
   playId.value++;
   finishOutgoing(false);
   const old = decks[active];
-  const fading = canFade() && !!context && !old.paused && !old.ended;
+  const fading =
+    autoplay && canFade() && !!context && !old.paused && !old.ended;
   const successor = decks[1 - active];
   if (fadeTimers.has(successor)) {
     cancelFade(successor);
@@ -561,11 +563,15 @@ export function select(i: number) {
       }, 3000),
     );
   } else prepare(old, list.value[i + 1]);
-  void play();
+  if (autoplay) void play();
+  else deckLevel(a, 1);
 }
 export function advance(dir: number, auto = false) {
   const n = list.value.length;
   if (!n) return;
+  // Transport skips change selection while paused; explicit track selection still starts.
+  const autoplay =
+    auto || starting.value || playing.value || !decks[active].paused;
   if (auto && mode.value === 2 && !current.value?.bad)
     return select(index.value);
   if (mode.value === 3) {
@@ -573,13 +579,16 @@ export function advance(dir: number, auto = false) {
       .map((t, i) => (t.bad || i === index.value ? -1 : i))
       .filter((i) => i >= 0);
     if (candidates.length)
-      return select(candidates[Math.floor(Math.random() * candidates.length)]);
+      return select(
+        candidates[Math.floor(Math.random() * candidates.length)],
+        autoplay,
+      );
   }
   for (let k = 1; k <= n; k++) {
     const i = index.value + k * dir;
     if (auto && mode.value === 0 && i >= n) break;
     const j = (i + n) % n;
-    if (!list.value[j].bad) return select(j);
+    if (!list.value[j].bad) return select(j, autoplay);
   }
   playing.value = false;
 }
@@ -607,50 +616,6 @@ export function clear() {
   error.value = "";
 }
 
-// System playback controls where supported. No permission or background-audio promise.
-if ("mediaSession" in navigator) {
-  const media = navigator.mediaSession;
-  const actions: [MediaSessionAction, MediaSessionActionHandler][] = [
-    ["play", () => window.dispatchEvent(new Event("pure-system-play"))],
-    ["pause", () => window.dispatchEvent(new Event("pure-system-pause"))],
-    ["previoustrack", () => advance(-1)],
-    ["nexttrack", () => advance(1)],
-    ["seekbackward", (d) => seek(position.value - (d.seekOffset ?? 10))],
-    ["seekforward", (d) => seek(position.value + (d.seekOffset ?? 10))],
-    [
-      "seekto",
-      (d) => {
-        if (d.seekTime !== undefined) seek(d.seekTime);
-      },
-    ],
-  ];
-  for (const [action, handler] of actions)
-    try {
-      media.setActionHandler(action, handler);
-    } catch {}
-  watch(
-    [current, playing],
-    () => {
-      try {
-        const t = current.value;
-        media.metadata =
-          t && typeof MediaMetadata !== "undefined"
-            ? new MediaMetadata({
-                title: t.title,
-                artist: t.artist,
-                album: "Pure Music",
-              })
-            : null;
-        media.playbackState = t
-          ? playing.value
-            ? "playing"
-            : "paused"
-          : "none";
-      } catch {}
-    },
-    { deep: true },
-  );
-}
 export function draw(
   canvas: HTMLCanvasElement,
   color: () => string,
@@ -713,13 +678,8 @@ export function editQueue(i: number, move: boolean) {
     if (track.cover) URL.revokeObjectURL(track.cover);
     list.value.splice(i, 1);
     if (i === index.value) {
-      const resume = !decks[active].paused;
-      select(Math.min(i, list.value.length - 1));
-      if (!resume) {
-        version++;
-        starting.value = false;
-        decks[active].pause();
-      }
+      const resume = starting.value || !decks[active].paused;
+      select(Math.min(i, list.value.length - 1), resume);
       return;
     }
     if (i < index.value) index.value--;

@@ -114,7 +114,7 @@ function save() {
   </template>
   <template v-else>
     <p>
-      保存当前场景、内置音乐、背景音及音量、专注设置；不保存本地文件。恢复后可继续本地歌单（仍需重新选择文件）。
+      保存当前场景、音乐与背景音开关、音量、均衡及专注计划；不保存本地文件。仅恢复保存时正在运行的计时。
     </p>
     <div class="save-atmosphere">
       <input

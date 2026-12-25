@@ -97,7 +97,7 @@ export function toggleReminder() {
 export const locked = ref(false),
   recordMode = ref(false);
 export const phase = ref(0);
-// A finite plan is session-only; imported/shared v3 settings stay compatible.
+// A finite plan is not resumed automatically; explicit v4 configurations can save the planned round count.
 export const planRounds = ref(0),
   completedRounds = ref(0);
 let focusPeriodMinutes = prefs.minutes;
@@ -262,7 +262,9 @@ export const timerText = computed(() =>
     ? ""
     : !end.value
       ? remaining.value === 0 && phase.value !== 1
-        ? "专注完成"
+        ? phase.value === 0 && timer.stop
+          ? "睡眠结束"
+          : "专注完成"
         : "已暂停"
       : phase.value === 1
         ? "正计时"
@@ -283,28 +285,69 @@ export const date = computed(() =>
     day: "numeric",
   }),
 );
+// Screen wake lock is an explicit in-tab preference. The browser releases
+// its lease while hidden; return to a visible document may acquire it again.
 export const awake = ref(false),
+  awakeWanted = ref(false),
+  wakePending = ref(false),
   wakeNote = ref("");
 let lease: WakeLockSentinel | undefined;
-export async function keepAwake() {
-  if (awake.value) {
-    awake.value = false;
-    await lease?.release();
-    return;
-  }
+let wakeEpoch = 0;
+const pageHidden = () => document.visibilityState !== "visible";
+async function requestAwake() {
+  if (!awakeWanted.value || wakePending.value || lease || pageHidden()) return;
+  const epoch = ++wakeEpoch;
+  wakePending.value = true;
   try {
-    lease = await navigator.wakeLock.request("screen");
+    const held = await navigator.wakeLock.request("screen");
+    if (epoch !== wakeEpoch || !awakeWanted.value || pageHidden()) {
+      await held.release();
+      return;
+    }
+    if (held.released) throw Error();
+    lease = held;
     awake.value = true;
     wakeNote.value = "";
-    const held = lease;
-    lease.addEventListener("release", () => {
-      if (lease === held) {
-        awake.value = false;
-        wakeNote.value = "系统已释放屏幕常亮";
-      }
+    held.addEventListener("release", () => {
+      if (lease !== held) return;
+      lease = undefined;
+      awake.value = false;
+      if (awakeWanted.value)
+        wakeNote.value =
+          document.visibilityState === "hidden"
+            ? "页面不可见，返回后重新申请常亮"
+            : "系统已释放常亮，可关闭后重试；再次返回页面也会尝试申请";
     });
   } catch {
-    awake.value = false;
-    wakeNote.value = "当前设备不支持或不允许常亮，请调整系统设置";
+    if (epoch === wakeEpoch) {
+      awake.value = false;
+      if (pageHidden() && awakeWanted.value) {
+        wakeNote.value = "页面不可见，返回后重新申请常亮";
+      } else {
+        awakeWanted.value = false;
+        wakeNote.value = "当前设备不支持或不允许常亮，请调整系统设置";
+      }
+    }
+  } finally {
+    if (epoch === wakeEpoch) wakePending.value = false;
   }
 }
+export async function keepAwake() {
+  if (awakeWanted.value) {
+    awakeWanted.value = awake.value = wakePending.value = false;
+    wakeEpoch++;
+    const held = lease;
+    lease = undefined;
+    wakeNote.value = "";
+    try {
+      await held?.release();
+    } catch {}
+    return;
+  }
+  awakeWanted.value = true;
+  await requestAwake();
+}
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && awakeWanted.value)
+    void requestAwake();
+});

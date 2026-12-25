@@ -9,6 +9,8 @@ import {
   prefs,
   keepAwake,
   awake,
+  awakeWanted,
+  wakePending,
   wakeNote,
   timerText,
   todayFocus,
@@ -19,6 +21,7 @@ import { studyPresets, startStudyPreset } from "./session";
 function quick(n: number) {
   wall();
   timer.type = 0;
+  timer.stop = false;
   prefs.minutes = n;
   focus(true);
 }
@@ -70,7 +73,7 @@ function quick(n: number) {
       v-model.number="prefs.minutes"
       min="1"
       max="180"
-      :disabled="!!end"
+      :disabled="!!end || (remaining !== null && remaining > 0)"
   /></label>
   <label v-if="timer.type === 2"
     >休息分钟<input
@@ -78,7 +81,7 @@ function quick(n: number) {
       min="1"
       max="60"
       v-model.number="timer.rest"
-      :disabled="!!end"
+      :disabled="!!end || (remaining !== null && remaining > 0)"
   /></label>
   <div v-if="timer.type === 2" class="tabs" aria-label="番茄轮数">
     <button
@@ -91,6 +94,9 @@ function quick(n: number) {
       {{ n ? n + " 轮" : "持续" }}
     </button>
   </div>
+  <p v-if="!end && remaining !== null && remaining > 0 && timer.type !== 1">
+    暂停保留本轮时长。更改时长请先切回时钟。
+  </p>
   <div>
     <button class="primary" @click="focus()">
       {{
@@ -117,8 +123,9 @@ function quick(n: number) {
   >
     结束提示音 · {{ timer.remind ? "开" : "关" }}（睡眠停止或录制时静音）
   </button>
-  <button :aria-pressed="awake" @click="keepAwake">
-    保持屏幕常亮 · {{ awake ? "开" : "关" }}
+  <button :aria-pressed="awakeWanted" @click="keepAwake">
+    保持屏幕常亮 ·
+    {{ awake ? "开" : wakePending ? "申请中" : awakeWanted ? "待恢复" : "关" }}
   </button>
   <p v-if="wakeNote">{{ wakeNote }}</p>
 </template>

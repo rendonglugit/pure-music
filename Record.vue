@@ -56,25 +56,33 @@ onMounted(() => {
   readout();
   refresh = window.setInterval(readout, 250);
 });
-onUnmounted(() => window.clearInterval(refresh));
+onUnmounted(() => {
+  window.clearInterval(refresh);
+  readSequence++;
+});
 const deliverText = computed(
   () =>
     timeline.value ||
     (current.value?.builtin !== undefined ? credit(current.value.builtin) : ""),
 );
 const pending = ref<ReturnType<typeof parseConfig>>();
+let readSequence = 0;
 async function read(e: Event) {
   const field = e.target as HTMLInputElement,
     file = field.files?.[0];
   field.value = "";
   if (!file) return;
+  const token = ++readSequence;
   pending.value = undefined;
   try {
     if (file.size > 8192) throw Error();
-    pending.value = parseConfig(await file.text());
+    const parsed = parseConfig(await file.text());
+    if (token !== readSequence) return;
+    pending.value = parsed;
     message.value = "";
   } catch {
-    message.value = "配置格式或版本无效，已保留现有设置";
+    if (token === readSequence)
+      message.value = "配置格式或版本无效，已保留现有设置";
   }
 }
 function save() {
