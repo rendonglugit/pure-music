@@ -82,6 +82,9 @@ import {
   forgetLocal,
   resumePending,
   musicWanted,
+  hasSavedSession,
+  startStudyPreset,
+  startQuietBackground,
 } from "./session";
 import {
   locked,
@@ -94,7 +97,7 @@ import {
 import Focus from "./Focus.vue";
 import Record from "./Record.vue";
 import SceneLibrary from "./SceneLibrary.vue";
-import type { Atmosphere } from "./favorites";
+import { atmospheres, type Atmosphere } from "./favorites";
 import OfflinePanel from "./OfflinePanel.vue";
 import {
   output,
@@ -116,13 +119,13 @@ function apply(s: Parameters<typeof applyConfig>[0]) {
 }
 function restoreAtmosphere(a: Atmosphere) {
   applyConfig(a.config, true);
-  if (a.localMusic && sourceType.value === "local" && current.value)
-    musicWanted.value = true;
-  else if (a.localMusic)
-    homeMessage.value = "氛围已恢复，本地歌单需返回或重新导入";
+  const localMissing =
+    a.localMusic && !(sourceType.value === "local" && current.value);
+  if (a.localMusic && !localMissing) musicWanted.value = true;
   if (a.timerOn) focus(true);
   if (musicWanted.value || (backgroundWanted.value && a.config.mix.length))
     startAll();
+  if (localMissing) homeMessage.value = "氛围已恢复，本地歌单需返回或重新导入";
   close();
 }
 function ready() {
@@ -148,6 +151,37 @@ const captureFrame = computed(
 const listeningVertical = computed(() =>
   captureFrame.value ? prefs.vertical : screenTall.value,
 );
+// Only the untouched landing state shows the introductory choices. The
+// controls never enter either Stage and disappear once a session starts.
+const entryMode = ref(true);
+const showQuickStart = computed(
+  () =>
+    entryMode.value &&
+    !menu.value &&
+    !captureFrame.value &&
+    !hasSound.value &&
+    remaining.value === null,
+);
+const latestAtmosphere = computed(() => atmospheres.value[0]);
+const continueLabel = computed(() =>
+  latestAtmosphere.value
+    ? "最近保存 · " + latestAtmosphere.value.name
+    : (hasSavedSession.value ? "上次 · " : "默认 · ") + theme.value.name,
+);
+watch([hasSound, end], ([sound, deadline]) => {
+  if (sound || deadline) entryMode.value = false;
+});
+function quickStart(kind: "focus" | "quiet" | "continue") {
+  // These actions are available only when not already in a listening or
+  // capture session; never rely on the toggling startAll() to resume it.
+  if (!showQuickStart.value) return;
+  if (kind === "focus") startStudyPreset(0, 45);
+  else if (kind === "quiet") startQuietBackground();
+  else if (latestAtmosphere.value) restoreAtmosphere(latestAtmosphere.value);
+  else startAll();
+  close();
+}
+
 function close() {
   menu.value = "";
   queue.value = panel.value = mixer.value = false;
@@ -172,6 +206,7 @@ function reset() {
   photos.value.forEach((url) => URL.revokeObjectURL(url));
   photos.value = themes.map(() => "");
   restoreDefaults();
+  entryMode.value = true;
   Object.assign(timer, { type: 0, rest: 5, stop: false, remind: false });
   if (awakeWanted.value) void keepAwake();
   close();
@@ -251,6 +286,7 @@ function wake() {
   idle = window.setTimeout(() => {
     if (
       !menu.value &&
+      !showQuickStart.value &&
       !safe.value &&
       !mixer.value &&
       !queue.value &&
@@ -424,6 +460,7 @@ watch([() => prefs.scene, themeId], () => {
       ref="stage"
       :vertical="listeningVertical"
       :immersive="!captureFrame"
+      :landing="showQuickStart"
       :playing="playing"
       :title="
         musicWanted
@@ -928,6 +965,22 @@ watch([() => prefs.scene, themeId], () => {
         </div>
       </aside>
       <div v-if="!menu" class="dock">
+        <div v-if="showQuickStart" class="start-choices" aria-label="一键开始">
+          <button class="start-focus" @click="quickStart('focus')">
+            <span>45 分钟专注</span>
+            <span class="start-caption">雨夜书房 · 细雨</span>
+          </button>
+          <button class="start-quiet" @click="quickStart('quiet')">
+            <span>安静背景</span>
+            <span class="start-caption">森林晨读 · 溪流</span>
+          </button>
+          <button @click="quickStart('continue')">
+            <span>继续我的氛围</span>
+            <span class="start-caption" :title="continueLabel">{{
+              continueLabel
+            }}</span>
+          </button>
+        </div>
         <div class="now">
           <strong
             >{{ theme.name
@@ -951,7 +1004,7 @@ watch([() => prefs.scene, themeId], () => {
               }}</span
             ></strong
           >
-          <button class="primary" @click="startAll">
+          <button :class="{ primary: !showQuickStart }" @click="startAll">
             <Pause v-if="hasSound" /><Play v-else />{{
               hasSound ? "全部暂停" : "开始"
             }}
@@ -1760,5 +1813,80 @@ summary {
 }
 .channel-name small {
   margin-top: 4px;
+}
+
+/* First-use choices sit above the ordinary dock, never inside the capture
+ * stage. They are removed on start instead of taking up listening space. */
+.start-choices {
+  grid-column: 1 / -1;
+  flex: 1 0 100%;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  width: min(100%, 490px);
+  gap: 7px;
+  padding: 6px;
+  border: 1px solid #ffffff1e;
+  border-radius: 20px;
+  background: #141920e8;
+  box-shadow: 0 6px 30px #10142024;
+}
+.start-choices button {
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  min-height: 58px;
+  border-radius: 14px;
+  padding: 9px 6px;
+  font-size: 14px;
+  line-height: 1.25;
+  color: #f6eee4;
+  background: #ffffff0a;
+}
+.start-choices .start-focus {
+  color: #30251d;
+  background: #ffe1c1;
+}
+.start-choices .start-focus:hover {
+  background: #ffcf9e;
+}
+.start-choices .start-quiet {
+  background: #37544d88;
+}
+.start-choices .start-quiet:hover {
+  background: #48685fb0;
+}
+.start-caption {
+  width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  opacity: 0.72;
+  font-size: 11px;
+  font-weight: 400;
+}
+@media (max-width: 700px) {
+  .start-choices {
+    order: -1;
+    flex-basis: 100%;
+  }
+}
+@media (max-width: 375px) {
+  .start-choices {
+    padding: 5px;
+    gap: 5px;
+  }
+  .start-choices button {
+    padding: 7px 4px;
+    font-size: 12px;
+  }
+  .start-caption {
+    font-size: 10px;
+  }
+}
+@media (max-height: 500px) {
+  .start-choices button {
+    min-height: 48px;
+    padding: 6px 4px;
+  }
 }
 </style>

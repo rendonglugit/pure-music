@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { themes } from "./collection";
+import roomThumb from "./art/room-thumb.webp";
+import forestThumb from "./art/forest-thumb.webp";
+import vinylThumb from "./art/vinyl-thumb.webp";
 import {
   theme,
   themeId,
@@ -40,7 +43,13 @@ const ids = computed(() =>
       ? recentScenes.value
       : themes.map((_, i) => i),
 );
-const thumb = (i: number) => import.meta.env.BASE_URL + "thumbs/" + i + ".jpg";
+const signatureThumbs: Record<number, string> = {
+  1: roomThumb,
+  2: forestThumb,
+  6: vinylThumb,
+};
+const thumb = (i: number) =>
+  signatureThumbs[i] || import.meta.env.BASE_URL + "thumbs/" + i + ".jpg";
 function save() {
   saveAtmosphere(name.value || theme.value.name + " · 我的氛围");
   if (favoriteNotice.value.startsWith("已")) name.value = "";

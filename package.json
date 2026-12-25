@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vue-tsc --noEmit && vite build --base=./",
-    "test": "node tests/music-check.mjs && node tests/nature-check.mjs && python tests/check.py",
+    "test": "node tests/music-check.mjs && node tests/nature-check.mjs && python tests/check.py && python tests/onboarding-check.py && python tests/signature-check.py",
     "prebuild": "node tools/music-build.mjs",
     "predev": "node tools/music-build.mjs"
   },

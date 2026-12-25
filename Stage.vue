@@ -7,6 +7,7 @@ import { view as v, prefs, digits, date, remaining, end } from "./studio";
 defineProps<{
   vertical: boolean;
   immersive?: boolean;
+  landing?: boolean;
   playing: boolean;
   title: string;
   artist: string;
@@ -35,6 +36,11 @@ defineExpose({ canvas });
       quiet: !v.motion,
       plain: !v.art,
       withDisc: v.disc,
+      withDetail: v.detail,
+      'signature-room': theme.art === 'room' && !bg && v.art && !!prefs.scene,
+      'signature-forest':
+        theme.art === 'forest' && !bg && v.art && !!prefs.scene,
+      'signature-vinyl': theme.art === 'vinyl' && !bg && v.art && !prefs.scene,
     }"
     :style="{ '--accent': v.hue }"
   >
@@ -127,7 +133,7 @@ defineExpose({ canvas });
         {{ timerText || date }}
       </div>
     </div>
-    <section>
+    <section v-show="!landing">
       <div class="caption" v-if="v.detail && !prefs.scene">
         <i></i>STEREO　/　33 ⅓ RPM
       </div>
@@ -733,5 +739,306 @@ main.forest .ambient-particles i {
   .ambient-particles {
     display: none;
   }
+}
+
+/* Signature art direction, v0.12. Each scene is a finished composition, not
+   a UI card. These rules affect only the three original built-in artworks. */
+img.land-art {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0;
+  pointer-events: none;
+}
+img.land-art.ready {
+  opacity: 1;
+}
+
+/* Rainy study: warm light on the desk at right, editorial clock and
+   song information in the dark, cool window/desk area on the left. */
+main.signature-room:not(.withDisc) {
+  --ink: #fcf3df;
+  --muted: #e1d4bd;
+}
+main.signature-room:not(.withDisc) .clock {
+  left: 26%;
+  top: 35%;
+  font-size: 1.05cqw;
+  letter-spacing: 0.19em;
+  text-shadow: 0 2px 15px #08131c99;
+}
+main.signature-room:not(.withDisc) .clock time {
+  font-size: 8.2cqw;
+  font-weight: 300;
+  letter-spacing: -0.052em;
+  line-height: 1.06;
+  margin-bottom: 0.2em;
+}
+main.signature-room:not(.withDisc) section {
+  left: 8.3%;
+  top: 68.5%;
+  transform: none;
+  width: 36%;
+  text-align: left;
+  text-shadow: 0 2px 10px #100d0dbb;
+}
+main.signature-room:not(.withDisc) h1 {
+  font-size: 2.55cqw;
+  font-weight: 500;
+  letter-spacing: 0.018em;
+}
+main.signature-room:not(.withDisc) .artist {
+  font-size: 1.06cqw;
+}
+main.signature-room:not(.withDisc) section:has(h1)::before {
+  background: radial-gradient(ellipse at 28% 50%, #0d162777, transparent 76%);
+}
+main.signature-room .weather {
+  inset: 0 42% 37% 0;
+  opacity: 0.32;
+  mask-image: linear-gradient(transparent, #000a 15%, #0007 80%, transparent);
+}
+main.vertical.signature-room:not(.withDisc) .clock {
+  left: 46%;
+  top: 29%;
+  font-size: 2.45cqw;
+}
+main.vertical.signature-room:not(.withDisc) .clock time {
+  font-size: 16.7cqw;
+}
+main.vertical.signature-room:not(.withDisc) section {
+  left: 8.7%;
+  top: 73%;
+  width: 70%;
+}
+main.vertical.signature-room:not(.withDisc) h1 {
+  font-size: 5cqw;
+}
+main.vertical.signature-room:not(.withDisc) .artist {
+  font-size: 2.6cqw;
+}
+
+/* Morning forest: a darker moss-colored clock against the mist-filled
+   clearing. The text is grouped in the open center above the forest floor. */
+main.signature-forest.still:not(.withDisc) {
+  --ink: #233b2e;
+  --muted: #304a3b;
+}
+main.signature-forest.still:not(.withDisc) .clock {
+  left: 49%;
+  top: 33%;
+  font-size: 1.08cqw;
+  letter-spacing: 0.19em;
+  text-shadow: 0 1px 14px #f1f4db8c;
+}
+main.signature-forest.still:not(.withDisc) time {
+  font-size: 9.5cqw;
+  font-weight: 300;
+  letter-spacing: -0.055em;
+  line-height: 1.05;
+  margin-bottom: 0.17em;
+}
+main.signature-forest.still:not(.withDisc) section {
+  left: 28%;
+  width: 44%;
+  top: 49%;
+  transform: none;
+  text-align: center;
+  text-shadow: 0 1px 7px #eef5e6ca;
+}
+main.signature-forest.still:not(.withDisc) section:has(h1)::before {
+  content: "";
+  position: absolute;
+  inset: -2cqw -2cqw;
+  z-index: -1;
+  background: radial-gradient(ellipse, #e9f1db65, transparent 75%);
+}
+main.signature-forest.still:not(.withDisc) h1 {
+  font-size: 1.95cqw;
+  letter-spacing: 0.035em;
+}
+main.signature-forest.still:not(.withDisc) .artist {
+  font-size: 1.04cqw;
+}
+main.signature-forest.still:not(.withDisc):not(:has(.clock)) section {
+  top: 40%;
+}
+main.signature-forest .birds {
+  display: none;
+}
+main.signature-forest .ambient-particles {
+  inset: 6% 20% 30%;
+  opacity: 0.38;
+}
+main.vertical.signature-forest.still:not(.withDisc) .clock {
+  left: 48%;
+  top: 28%;
+  font-size: 2.45cqw;
+}
+main.vertical.signature-forest.still:not(.withDisc) time {
+  font-size: 17.8cqw;
+}
+main.vertical.signature-forest.still:not(.withDisc) section {
+  left: 15%;
+  width: 70%;
+  top: 45%;
+}
+main.vertical.signature-forest.still:not(.withDisc):not(:has(.clock)) section {
+  top: 34%;
+}
+main.vertical.signature-forest.still:not(.withDisc) h1 {
+  font-size: 4.4cqw;
+}
+main.vertical.signature-forest.still:not(.withDisc) .artist {
+  font-size: 2.5cqw;
+}
+
+/* Vinyl: physically inspired record surface and matte sleeve, restrained
+   warm-paper palette, larger album typography. No baked text or watermark. */
+main.signature-vinyl {
+  --paper: #d7c1a5;
+  --ink: #2d211b;
+  --muted: #665348;
+}
+main.signature-vinyl .warm {
+  background:
+    repeating-linear-gradient(
+      12deg,
+      #fff1d908 0 1px,
+      #51402f08 1.5px 2.5px,
+      transparent 3px 5px
+    ),
+    radial-gradient(ellipse at 20% 83%, #8e635042 0, transparent 58%),
+    radial-gradient(ellipse at 80% 18%, #fdf2dadd, transparent 59%),
+    linear-gradient(130deg, #cdaa88, #e5d3b7 50%, #e2c7a5);
+}
+main.signature-vinyl.withDisc.withDetail .warm::before {
+  content: "";
+  position: absolute;
+  width: 32.5%;
+  aspect-ratio: 1;
+  left: 12%;
+  top: 48%;
+  transform: translateY(-50%) rotate(-8deg);
+  border-radius: 0.35cqw;
+  background:
+    repeating-linear-gradient(0deg, #ffffff0b 0 1px, transparent 1px 3px),
+    linear-gradient(145deg, #8d4732, #c68056 55%, #743b2e);
+  border: 1px solid #ae7b55b0;
+  box-shadow:
+    0 1.5cqw 2.4cqw #5b352849,
+    inset 0 0 4cqw #5e382e31;
+}
+main.signature-vinyl .disc {
+  width: 36%;
+  left: 31%;
+  top: 48.5%;
+  background:
+    radial-gradient(
+      circle,
+      transparent 0 68%,
+      #1d1a18 69.5% 70%,
+      #0e0d0c 70.4% 100%
+    ),
+    repeating-radial-gradient(
+      #191817 0 0.045cqw,
+      #282724 0.06cqw 0.105cqw,
+      #151413 0.115cqw 0.2cqw
+    );
+  box-shadow:
+    inset 0 0 0 0.13cqw #302d29,
+    inset 0 0 0 0.4cqw #0d0c0c,
+    0 0.7cqw 1.25cqw #39241981,
+    0 2.7cqw 3.9cqw #573b2a5c;
+}
+main.signature-vinyl .disc::before {
+  background: conic-gradient(
+    from 22deg,
+    #0000 0deg,
+    #fff2 50deg,
+    #fff1 75deg,
+    #0000 104deg,
+    #0003 126deg,
+    #ead6b13b 171deg,
+    #fff1 193deg,
+    #0000 238deg,
+    #0005 293deg,
+    #fff1 334deg,
+    #0000 360deg
+  );
+  mask: repeating-radial-gradient(black 0 0.2cqw, #0005 0.22cqw 0.26cqw);
+}
+main.signature-vinyl .label {
+  inset: 33%;
+  background:
+    radial-gradient(circle at 54% 34%, #f2cc8b 0 15%, transparent 15.6%),
+    linear-gradient(160deg, transparent 51%, #813924 51% 70%, transparent 70%),
+    linear-gradient(23deg, #a65232 42%, #d89b66 42% 75%, #e4ba87 75%);
+  background-size: cover;
+  background-position: center;
+  box-shadow:
+    0 0 0 0.15cqw #b7a3846e,
+    0 0 0 0.73cqw #101010;
+}
+main.signature-vinyl .label::after {
+  background: #2e2924;
+  inset: 46.5%;
+}
+main.signature-vinyl.withDisc section {
+  left: 55%;
+  width: 36%;
+  top: 33%;
+  transform: none;
+}
+main.signature-vinyl h1 {
+  font-size: 3.15cqw;
+  line-height: 1.15;
+  letter-spacing: -0.018em;
+  margin: 0.72em 0 0.28em;
+}
+main.signature-vinyl .caption {
+  font-size: 0.91cqw;
+  letter-spacing: 0.22em;
+}
+main.signature-vinyl .artist {
+  font-size: 1.18cqw;
+  letter-spacing: 0.02em;
+}
+main.signature-vinyl section canvas {
+  height: 3.6cqw;
+  margin: 1.9cqw 0 1.3cqw;
+}
+main.signature-vinyl .line {
+  height: 1px;
+}
+main.vertical.signature-vinyl.withDisc.withDetail .warm::before {
+  width: 59%;
+  left: 14%;
+  top: 29%;
+}
+main.vertical.signature-vinyl .disc {
+  width: 67%;
+  left: 49%;
+  top: 29%;
+}
+main.vertical.signature-vinyl.withDisc section {
+  left: 9%;
+  width: 75%;
+  top: 56%;
+}
+main.vertical.signature-vinyl h1 {
+  font-size: 6.4cqw;
+}
+main.vertical.signature-vinyl .caption {
+  font-size: 2.15cqw;
+}
+main.vertical.signature-vinyl .artist {
+  font-size: 2.65cqw;
+}
+main.vertical.signature-vinyl section canvas {
+  height: 7cqw;
 }
 </style>

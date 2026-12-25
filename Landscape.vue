@@ -1,8 +1,33 @@
 <script setup lang="ts">
 import { mural } from "./murals";
-import { ref, watchEffect } from "vue";
+import { computed, ref, watch, watchEffect } from "vue";
+import rainWide from "./art/room-wide.webp";
+import rainPortrait from "./art/room-portrait.webp";
+import forestWide from "./art/forest-wide.webp";
+import forestPortrait from "./art/forest-portrait.webp";
 const props = defineProps<{ art: string; scene: number; vertical: boolean }>();
 const paper = ref<HTMLCanvasElement>();
+// Distinct portrait paintings, not a crop of the corresponding landscape.
+// Keep the original procedural illustration behind the image until it actually
+// loads; cache misses or decode failures never leave the output blank.
+const signature = computed(() =>
+  props.art === "room"
+    ? props.vertical
+      ? rainPortrait
+      : rainWide
+    : props.art === "forest"
+      ? props.vertical
+        ? forestPortrait
+        : forestWide
+      : "",
+);
+const readyAsset = ref("");
+watch(signature, () => (readyAsset.value = ""), { flush: "sync" });
+function loaded(event: Event) {
+  const el = event.currentTarget as HTMLImageElement;
+  if (el.dataset.asset === signature.value && el.naturalWidth > 0)
+    readyAsset.value = signature.value;
+}
 watchEffect(() => {
   const el = paper.value;
   if (!el) return;
@@ -160,4 +185,23 @@ watchEffect(() => {
   c.putImageData(pixels, 0, 0);
 });
 </script>
-<template><canvas class="land" ref="paper" aria-hidden="true" /></template>
+<template>
+  <canvas
+    v-if="!signature || readyAsset !== signature"
+    class="land"
+    ref="paper"
+    aria-hidden="true"
+  />
+  <img
+    v-if="signature"
+    :key="signature"
+    :src="signature"
+    :data-asset="signature"
+    :class="{ ready: readyAsset === signature }"
+    class="land-art"
+    decoding="async"
+    alt=""
+    aria-hidden="true"
+    @load="loaded"
+  />
+</template>

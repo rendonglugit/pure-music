@@ -32,17 +32,19 @@ import {
   position,
 } from "./player";
 import { prefs, view, focus, wall, timer, remaining } from "./studio";
-export const themeId = ref(0),
+const defaultTheme = 1; // New visitors see the signature rainy study; existing preferences are restored below.
+export const themeId = ref(defaultTheme),
   theme = computed(() => themes[themeId.value]);
-export const wanted = ref<number[]>([...themes[0].mix]),
+export const wanted = ref<number[]>([...themes[defaultTheme].mix]),
   musicWanted = ref(true),
   backgroundWanted = ref(true);
-export const chosen = ref(0),
+export const chosen = ref(themes[defaultTheme].track),
   sourceType = ref<"local" | "library">("library");
 export const hasSound = computed(
   () => starting.value || playing.value || activeSounds.value.length > 0,
 );
 export const resumePending = ref(true);
+export const hasSavedSession = ref(false);
 export const homeMessage = ref("");
 export const storageKey = "pure.session.1";
 type SceneView = (typeof prefs.views)[number];
@@ -161,6 +163,7 @@ try {
     gain(s.master) &&
     gain(s.music)
   ) {
+    hasSavedSession.value = true;
     themeId.value = s.theme;
     wanted.value = s.mix;
     levels.value = s.levels;
@@ -174,8 +177,14 @@ try {
     }
     musicWanted.value = s.musicWanted !== false;
     backgroundWanted.value = s.backgroundWanted !== false;
-  } else mode.value = 1;
+  }
 } catch {}
+if (!hasSavedSession.value) {
+  mode.value = 1;
+  prefs.scene = themes[defaultTheme].template;
+  view.value.hue = themes[defaultTheme].hue;
+  view.value.clock = false; // A first-use preview is silent and has no running timer.
+}
 watch(
   [
     themeId,
@@ -490,7 +499,7 @@ export function applyMixPreset(i: number) {
   if (playing.value || starting.value) resumePending.value = false;
   syncBackground();
 }
-export function startStudyPreset(i: number) {
+export function startStudyPreset(i: number, minutes?: number) {
   const preset = studyPresets[i];
   if (!preset) return;
   pauseMusic();
@@ -508,8 +517,31 @@ export function startStudyPreset(i: number) {
   timer.type = 0;
   timer.stop = false;
   timer.remind = false;
-  prefs.minutes = preset.minutes;
+  prefs.minutes = minutes ?? preset.minutes;
   focus(true);
+  homeMessage.value = "";
+}
+// A deliberate, timer-free calm space, using the same three-layer engine.
+// Keep the imported local playlist in the tab and respect the master volume.
+export function startQuietBackground() {
+  const preset = mixPresets[1];
+  pauseMusic();
+  visual(2, true);
+  view.value.clock = false;
+  view.value.wave = false;
+  musicWanted.value = false;
+  backgroundWanted.value = true;
+  resumePending.value = false;
+  setLevel(preset.master);
+  preset.mix.forEach((id, n) => setTrackLevel(id, preset.gains[n]));
+  wanted.value = [...preset.mix];
+  syncBackground();
+  wall();
+  timer.type = 0;
+  timer.stop = false;
+  timer.remind = false;
+  // wall() shows the clock by default; this preset deliberately has no timer.
+  view.value.clock = false;
   homeMessage.value = "";
 }
 export function launch(i: number) {
@@ -538,16 +570,17 @@ export function restoreDefaults() {
   forgetLocal();
   wall();
   sceneViews.clear();
-  visual(0, true);
+  visual(defaultTheme, true);
+  view.value.clock = false;
   sceneViews.clear();
   prefs.minutes = 25;
   prefs.vertical = innerWidth < innerHeight;
   sourceType.value = "library";
-  chosen.value = 0;
+  chosen.value = themes[defaultTheme].track;
   mode.value = 1;
   musicWanted.value = true;
   backgroundWanted.value = true;
-  wanted.value = [2];
+  wanted.value = [...themes[defaultTheme].mix];
   levels.value.forEach((_, i) => setTrackLevel(i, 0.78));
   setLevel(0.42);
   loud(0.75);
